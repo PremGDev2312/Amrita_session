@@ -1143,6 +1143,129 @@ textarea[aria-invalid="true"] {
   border-radius: var(--radius-pill);
 }
 
+/* Interactive SVG Timeline Chart */
+.timeline-viz {
+  display: grid;
+  gap: 10px;
+}
+
+.timeline-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.timeline-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.timeline-dot {
+  inline-size: 9px;
+  block-size: 9px;
+  border-radius: 3px;
+}
+
+.timeline-dot-arxiv { background: var(--accent); }
+.timeline-dot-crossref { background: var(--success); }
+.timeline-dot-trend {
+  inline-size: 12px;
+  block-size: 2.5px;
+  border-radius: 2px;
+  background: var(--warning);
+}
+
+.timeline-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.timeline-gridline {
+  stroke: var(--border);
+  stroke-dasharray: 3 3;
+  stroke-width: 1;
+}
+
+.timeline-axis-text {
+  fill: var(--ink-muted);
+  font-size: 10.5px;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-bar-group {
+  cursor: pointer;
+}
+
+.timeline-bar-bg {
+  fill: transparent;
+  transition: fill 140ms ease;
+}
+
+.timeline-bar-group:hover .timeline-bar-bg,
+.timeline-bar-group:focus-visible .timeline-bar-bg,
+.timeline-bar-group.is-active .timeline-bar-bg {
+  fill: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.timeline-bar-group:focus-visible {
+  outline: none;
+}
+
+.timeline-bar-arxiv { fill: var(--accent); }
+.timeline-bar-crossref { fill: var(--success); }
+
+.timeline-trend-area {
+  fill: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+
+.timeline-trend-line {
+  fill: none;
+  stroke: var(--warning);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.timeline-trend-point {
+  fill: var(--surface);
+  stroke: var(--warning);
+  stroke-width: 2;
+}
+
+.timeline-tooltip {
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.timeline-tooltip-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-weight: 650;
+}
+
+.timeline-tooltip-sub {
+  color: var(--ink-secondary);
+  margin-top: 2px;
+}
+
+.filter-pill-year {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .plain-list {
   margin: 0;
   padding-left: 18px;

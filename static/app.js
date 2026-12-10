@@ -3,6 +3,7 @@ const state = {
   modelId: "openai/gpt-oss-20b",
   activeRun: null,
   activePaperFilter: "all",
+  activeYearFilter: null,
   inspectedIndex: -1,
   isRunning: false,
   eventSource: null,
@@ -71,6 +72,7 @@ const els = {
   limitationsList: document.getElementById("limitationsList"),
 
   filterPills: document.querySelectorAll("[data-paper-filter]"),
+  yearFilterChip: document.getElementById("yearFilterChip"),
   paperSearchInput: document.getElementById("paperSearchInput"),
   papersMatchCount: document.getElementById("papersMatchCount"),
   papersTable: document.getElementById("papersTable"),
@@ -568,23 +570,33 @@ function setupSortableTable(tableEl, statusEl) {
 setupSortableTable(els.papersTable, els.papersTableStatus);
 setupSortableTable(els.doisTable, els.doisTableStatus);
 
-/* Paper filters (segmented pills + search) */
+/* Paper filters (segmented pills + year chip + search) */
 function applyPaperFilters() {
   const query = els.paperSearchInput.value.trim().toLowerCase();
   const mode = state.activePaperFilter;
+  const yearFilter = state.activeYearFilter;
   const total = els.papersTableBody.rows.length;
+
+  if (yearFilter) {
+    els.yearFilterChip.hidden = false;
+    els.yearFilterChip.textContent = `Year: ${yearFilter} ×`;
+  } else {
+    els.yearFilterChip.hidden = true;
+  }
 
   let visible = 0;
   for (const row of els.papersTableBody.rows) {
     const text = row.dataset.searchText || "";
     const source = row.dataset.source || "";
+    const rowYear = row.dataset.year || "";
     const hasAbs = row.dataset.hasAbstract === "yes";
     const matchMode =
       mode === "all" ||
       (mode === "arxiv" && source === "arXiv") ||
       (mode === "crossref" && source === "Crossref") ||
       (mode === "abstract" && hasAbs);
-    const match = matchMode && (!query || text.includes(query));
+    const matchYear = !yearFilter || rowYear === yearFilter;
+    const match = matchMode && matchYear && (!query || text.includes(query));
     row.hidden = !match;
     if (match) visible++;
   }
@@ -598,6 +610,11 @@ els.filterPills.forEach((pill) => {
     els.filterPills.forEach((p) => p.setAttribute("aria-pressed", String(p === pill)));
     applyPaperFilters();
   });
+});
+
+els.yearFilterChip.addEventListener("click", () => {
+  state.activeYearFilter = null;
+  applyPaperFilters();
 });
 
 els.paperSearchInput.addEventListener("input", applyPaperFilters);
@@ -623,8 +640,153 @@ function renderSignalBars(container, items) {
     .join("");
 }
 
+function renderYearTimeline(container, papers) {
+  if (!papers || !papers.length) {
+    container.innerHTML = `<p class="field-hint">No records retrieved yet.</p>`;
+    return;
+  }
+
+  const buckets = new Map();
+  for (const p of papers) {
+    const yr = String(p.year || "Unknown");
+    if (!buckets.has(yr)) {
+      buckets.set(yr, { year: yr, arxiv: 0, crossref: 0, total: 0, titles: [] });
+    }
+    const b = buckets.get(yr);
+    if (p.source === "arXiv") b.arxiv += 1;
+    else b.crossref += 1;
+    b.total += 1;
+    b.titles.push(`[${p.id}] ${p.title}`);
+  }
+
+  const data = [...buckets.values()].sort((a, b) => {
+    const na = Number(a.year);
+    const nb = Number(b.year);
+    if (!Number.isNaN(na) && !Number.isNaN(nb)) return na - nb;
+    if (!Number.isNaN(na)) return -1;
+    if (!Number.isNaN(nb)) return 1;
+    return collator.compare(a.year, b.year);
+  });
+
+  const W = 360;
+  const H = 178;
+  const padL = 28;
+  const padR = 12;
+  const padT = 14;
+  const padB = 28;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const maxY = Math.max(2, ...data.map((d) => d.total));
+  const stepX = plotW / data.length;
+  const barW = Math.min(34, Math.max(14, stepX * 0.56));
+
+  const yPos = (val) => padT + plotH - (val / maxY) * plotH;
+
+  // Gridlines at 0, mid, max
+  const yTicks = [...new Set([0, Math.ceil(maxY / 2), maxY])];
+  const gridSvg = yTicks
+    .map((tick) => {
+      const y = yPos(tick);
+      return `
+        <line class="timeline-gridline" x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" />
+        <text class="timeline-axis-text" x="${padL - 6}" y="${y + 3.5}" text-anchor="end">${tick}</text>
+      `;
+    })
+    .join("");
+
+  // Trend line & area points
+  const points = data.map((d, i) => ({
+    x: padL + i * stepX + stepX / 2,
+    y: yPos(d.total),
+  }));
+  const lineD = points.map((pt, idx) => `${idx === 0 ? "M" : "L"} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(" ");
+  const areaD = points.length > 1
+    ? `${lineD} L ${points[points.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${points[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
+    : "";
+
+  const barsSvg = data
+    .map((d, i) => {
+      const cx = padL + i * stepX + stepX / 2;
+      const bx = cx - barW / 2;
+      const crossH = (d.crossref / maxY) * plotH;
+      const arxivH = (d.arxiv / maxY) * plotH;
+      const crossY = padT + plotH - crossH;
+      const arxivY = crossY - arxivH;
+
+      return `
+        <g class="timeline-bar-group" tabindex="0" role="button" data-year="${escapeHtml(d.year)}"
+           aria-label="${escapeHtml(d.year)}: ${d.total} paper(s) (${d.arxiv} arXiv, ${d.crossref} Crossref). Activate to filter Papers tab.">
+          <rect class="timeline-bar-bg" x="${(padL + i * stepX).toFixed(1)}" y="${padT - 4}" width="${stepX.toFixed(1)}" height="${plotH + 8}" rx="6" />
+          ${d.crossref > 0 ? `<rect class="timeline-bar-crossref" x="${bx.toFixed(1)}" y="${crossY.toFixed(1)}" width="${barW.toFixed(1)}" height="${crossH.toFixed(1)}" rx="3" />` : ""}
+          ${d.arxiv > 0 ? `<rect class="timeline-bar-arxiv" x="${bx.toFixed(1)}" y="${arxivY.toFixed(1)}" width="${barW.toFixed(1)}" height="${arxivH.toFixed(1)}" rx="3" />` : ""}
+          <text class="timeline-axis-text" x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle">${escapeHtml(d.year)}</text>
+        </g>
+      `;
+    })
+    .join("");
+
+  const pointsSvg = points
+    .map((pt) => `<circle class="timeline-trend-point" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="3.5" pointer-events="none" />`)
+    .join("");
+
+  container.innerHTML = `
+    <div class="timeline-legend">
+      <span class="timeline-legend-item"><span class="timeline-dot timeline-dot-arxiv" aria-hidden="true"></span>arXiv</span>
+      <span class="timeline-legend-item"><span class="timeline-dot timeline-dot-crossref" aria-hidden="true"></span>Crossref</span>
+      <span class="timeline-legend-item"><span class="timeline-dot-trend" aria-hidden="true"></span>Total trend</span>
+    </div>
+    <svg class="timeline-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Interactive publication year distribution chart">
+      ${gridSvg}
+      ${areaD ? `<path class="timeline-trend-area" d="${areaD}" />` : ""}
+      ${barsSvg}
+      ${points.length > 1 ? `<path class="timeline-trend-line" d="${lineD}" pointer-events="none" />` : ""}
+      ${pointsSvg}
+    </svg>
+    <div class="timeline-tooltip" id="timelineTooltip" role="status"></div>
+  `;
+
+  const tooltip = container.querySelector("#timelineTooltip");
+  const groups = container.querySelectorAll(".timeline-bar-group");
+
+  const showDetails = (yearStr) => {
+    const item = data.find((d) => d.year === yearStr) || data[data.length - 1];
+    groups.forEach((g) => g.classList.toggle("is-active", g.dataset.year === item.year));
+    const preview = item.titles.slice(0, 2).map(escapeHtml).join(" · ");
+    const more = item.titles.length > 2 ? ` (+${item.titles.length - 2} more)` : "";
+    tooltip.innerHTML = `
+      <div class="timeline-tooltip-head">
+        <span>${escapeHtml(item.year)} · ${item.total} paper${item.total === 1 ? "" : "s"}</span>
+        <span class="meta-text">${item.arxiv} arXiv · ${item.crossref} Crossref</span>
+      </div>
+      <div class="timeline-tooltip-sub">${preview}${escapeHtml(more)}</div>
+    `;
+  };
+
+  const filterByYear = (yearStr) => {
+    state.activeYearFilter = yearStr;
+    applyPaperFilters();
+    selectTab("papers");
+    showToast(`Filtered Papers to year ${yearStr}`);
+  };
+
+  groups.forEach((g) => {
+    g.addEventListener("mouseenter", () => showDetails(g.dataset.year));
+    g.addEventListener("focus", () => showDetails(g.dataset.year));
+    g.addEventListener("click", () => filterByYear(g.dataset.year));
+    g.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        filterByYear(g.dataset.year);
+      }
+    });
+  });
+
+  showDetails(data[data.length - 1].year);
+}
+
 function renderRun(run) {
   state.activeRun = run;
+  state.activeYearFilter = null;
   els.emptyResultsState.hidden = true;
   els.resultsSection.hidden = false;
 
@@ -676,15 +838,7 @@ function renderRun(run) {
     (run.theme_signals || []).map((s) => ({ label: s.theme, count: s.count }))
   );
 
-  const yearMap = new Map();
-  for (const p of run.papers || []) {
-    const y = String(p.year || "Unknown");
-    yearMap.set(y, (yearMap.get(y) || 0) + 1);
-  }
-  const yearItems = [...yearMap.entries()]
-    .sort((a, b) => collator.compare(b[0], a[0]))
-    .map(([label, count]) => ({ label, count }));
-  renderSignalBars(els.yearTimelineChart, yearItems.length ? yearItems : [{ label: "No records", count: 0 }]);
+  renderYearTimeline(els.yearTimelineChart, run.papers || []);
 
   // Limitations
   const limitations = [
@@ -704,6 +858,7 @@ function renderRun(run) {
     const authorsStr = (p.authors || []).slice(0, 3).join(", ") || "Authors not supplied";
     tr.dataset.searchText = `${p.title} ${authorsStr} ${p.source} ${p.doi || ""}`.toLowerCase();
     tr.dataset.source = p.source;
+    tr.dataset.year = String(p.year || "Unknown");
     tr.dataset.hasAbstract = p.abstract_available ? "yes" : "no";
 
     const yearVal = /^\d{4}$/.test(String(p.year)) ? p.year : "0";

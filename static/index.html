@@ -347,8 +347,11 @@
                   <div id="themeSignalsChart" class="signals-chart"></div>
                 </div>
                 <div class="subpanel">
-                  <h3>Publication year timeline</h3>
-                  <div id="yearTimelineChart" class="signals-chart"></div>
+                  <div class="section-header-inline">
+                    <h3>Publication year timeline</h3>
+                    <span class="meta-text">Hover or click year</span>
+                  </div>
+                  <div id="yearTimelineChart" class="timeline-viz"></div>
                 </div>
                 <div class="subpanel">
                   <h3>Evidence limitations</h3>
@@ -367,6 +370,7 @@
                   <button type="button" class="filter-pill" data-paper-filter="arxiv" aria-pressed="false">arXiv</button>
                   <button type="button" class="filter-pill" data-paper-filter="crossref" aria-pressed="false">Crossref</button>
                   <button type="button" class="filter-pill" data-paper-filter="abstract" aria-pressed="false">Has abstract</button>
+                  <button type="button" id="yearFilterChip" class="filter-pill filter-pill-year" hidden></button>
                 </div>
 
                 <div class="papers-search-wrap">
