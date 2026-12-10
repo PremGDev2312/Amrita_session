@@ -267,8 +267,12 @@ function renderMarkdownSafe(markdownText) {
     let escaped = escapeHtml(line);
     escaped = escaped.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
     escaped = escaped.replace(
-      /(https?:\/\/[^\s<]+)/g,
-      '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
+      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+    );
+    escaped = escaped.replace(
+      /(^|[\s(>])(https?:\/\/[^\s<)]+?)([.,;:)]*)(?=\s|$|<)/g,
+      '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>$3'
     );
     escaped = linkCitations(escaped);
 
@@ -452,7 +456,7 @@ function renderRun(run) {
   els.resultStatusBadge.textContent = run.status;
 
   els.exportMdBtn.disabled = !run.research_brief;
-  els.exportCsvBtn.disabled = !run.papers;
+  els.exportCsvBtn.disabled = !(run.papers && run.papers.length);
   els.copySummaryBtn.disabled = !run.research_brief;
 
   // Warnings
@@ -532,7 +536,7 @@ function renderRun(run) {
 
     tr.innerHTML = `
       <td data-label="ID" data-value="${p.id}"><strong>[${p.id}]</strong></td>
-      <td data-label="Title">
+      <td data-label="Title" data-value="${escapeHtml(p.title)}">
         <span class="paper-title-main">${escapeHtml(p.title)}</span>
         ${p.doi ? `<small class="meta-text">DOI: ${escapeHtml(p.doi)}</small>` : ""}
         <details class="paper-abstract-details">
@@ -541,7 +545,7 @@ function renderRun(run) {
         </details>
       </td>
       <td data-label="Year" data-value="${yearVal}">${escapeHtml(p.year)}</td>
-      <td data-label="Source">${sourceBadge}</td>
+      <td data-label="Source" data-value="${escapeHtml(p.source)}">${sourceBadge}</td>
       <td data-label="Authors">${escapeHtml(authorsStr)}</td>
       <td data-label="Abstract">${absBadge}</td>
       <td data-label="Open source">
@@ -746,15 +750,29 @@ els.exportCsvBtn.addEventListener("click", () => {
   window.location.href = `/api/runs/${encodeURIComponent(state.activeRun.run_id)}/export/csv`;
 });
 
+let copyTimer = null;
 els.copySummaryBtn.addEventListener("click", async () => {
   if (!state.activeRun?.research_brief) return;
+  const text = state.activeRun.research_brief;
   try {
-    await navigator.clipboard.writeText(state.activeRun.research_brief);
-    const original = els.copySummaryBtn.textContent;
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
     els.copySummaryBtn.textContent = "Copied!";
-    setTimeout(() => {
-      els.copySummaryBtn.textContent = original;
+    if (copyTimer) clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
+      els.copySummaryBtn.textContent = "Copy brief";
     }, 1500);
+    announce("Research brief copied to clipboard.");
   } catch {
     announce("Clipboard copy unavailable in this browser.");
   }
@@ -779,7 +797,7 @@ async function loadRunHistory() {
         (r) => `<div class="run-history-item">
           <div>
             <strong>${escapeHtml(r.topic)}</strong>
-            <div class="meta-text">${escapeHtml(formatDate(r.created_at))} · ${r.metrics.records_retrieved} records · ${escapeHtml(r.status)}</div>
+            <div class="meta-text">${escapeHtml(formatDate(r.created_at))} · ${r.metrics?.records_retrieved ?? 0} records · ${escapeHtml(r.status)}</div>
           </div>
           <button type="button" class="btn-secondary" data-open-run="${escapeHtml(r.run_id)}">Open run</button>
         </div>`
@@ -791,7 +809,9 @@ async function loadRunHistory() {
         const resp = await fetch(`/api/runs/${encodeURIComponent(btn.dataset.openRun)}`);
         const payload = await resp.json();
         if (payload.run) {
+          els.progressCard.hidden = true;
           renderRun(payload.run);
+          selectTab("overview");
           switchView("workspace");
           els.resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
         }
@@ -814,8 +834,11 @@ async function init() {
       : "API-only mode (no server key)";
     if (!state.llmConfigured) {
       els.enableAiCheckbox.checked = false;
+      els.enableAiCheckbox.disabled = true;
       els.aiModeNote.textContent =
         "No GROQ_API_KEY set on server. Public API retrieval & DOI checks remain active.";
+    } else {
+      els.enableAiCheckbox.disabled = false;
     }
   } catch {
     els.serverStatusText.textContent = "Server status unavailable";
