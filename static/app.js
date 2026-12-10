@@ -2,6 +2,8 @@ const state = {
   llmConfigured: false,
   modelId: "openai/gpt-oss-20b",
   activeRun: null,
+  activePaperFilter: "all",
+  inspectedIndex: -1,
   isRunning: false,
   eventSource: null,
 };
@@ -9,12 +11,16 @@ const state = {
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 const els = {
+  colorMeta: document.querySelector('meta[name="color-scheme"]'),
+  themeToggleBtn: document.getElementById("themeToggleBtn"),
+  themeToggleLabel: document.getElementById("themeToggleLabel"),
   navLinks: document.querySelectorAll(".nav-link"),
   viewPanels: document.querySelectorAll("[data-view-panel]"),
   runsCountBadge: document.getElementById("runsCountBadge"),
   serverStatusPill: document.getElementById("serverStatusPill"),
   serverStatusText: document.getElementById("serverStatusText"),
   liveAnnouncer: document.getElementById("liveAnnouncer"),
+  toastRegion: document.getElementById("toastRegion"),
 
   form: document.getElementById("researchForm"),
   topicInput: document.getElementById("topicInput"),
@@ -22,13 +28,13 @@ const els = {
   exampleChips: document.querySelectorAll("[data-example]"),
   settingsToggle: document.getElementById("settingsToggle"),
   settingsPanel: document.getElementById("settingsPanel"),
-  settingsSummaryText: document.getElementById("settingsSummaryText"),
   srcArxiv: document.getElementById("srcArxiv"),
   srcCrossref: document.getElementById("srcCrossref"),
   perSourceSelect: document.getElementById("perSourceSelect"),
   enableAiCheckbox: document.getElementById("enableAiCheckbox"),
   aiModeNote: document.getElementById("aiModeNote"),
   runSubmitBtn: document.getElementById("runSubmitBtn"),
+  runSubmitLabel: document.getElementById("runSubmitLabel"),
 
   progressCard: document.getElementById("progressCard"),
   progressStatusBadge: document.getElementById("progressStatusBadge"),
@@ -45,6 +51,7 @@ const els = {
 
   exportMdBtn: document.getElementById("exportMdBtn"),
   exportCsvBtn: document.getElementById("exportCsvBtn"),
+  exportBibBtn: document.getElementById("exportBibBtn"),
   copySummaryBtn: document.getElementById("copySummaryBtn"),
 
   metricRecords: document.getElementById("metricRecords"),
@@ -60,11 +67,12 @@ const els = {
   criticStatusChip: document.getElementById("criticStatusChip"),
   renderedBrief: document.getElementById("renderedBrief"),
   themeSignalsChart: document.getElementById("themeSignalsChart"),
+  yearTimelineChart: document.getElementById("yearTimelineChart"),
   limitationsList: document.getElementById("limitationsList"),
 
+  filterPills: document.querySelectorAll("[data-paper-filter]"),
   paperSearchInput: document.getElementById("paperSearchInput"),
-  paperSourceFilter: document.getElementById("paperSourceFilter"),
-  paperAbstractFilter: document.getElementById("paperAbstractFilter"),
+  papersMatchCount: document.getElementById("papersMatchCount"),
   papersTable: document.getElementById("papersTable"),
   papersTableBody: document.getElementById("papersTableBody"),
   papersTableStatus: document.getElementById("papersTableStatus"),
@@ -79,6 +87,17 @@ const els = {
 
   traceList: document.getElementById("traceList"),
   runsHistoryContainer: document.getElementById("runsHistoryContainer"),
+
+  inspectorDialog: document.getElementById("paperInspector"),
+  inspectorBadges: document.getElementById("inspectorBadges"),
+  inspectorTitle: document.getElementById("inspectorTitle"),
+  inspectorAuthors: document.getElementById("inspectorAuthors"),
+  inspectorDoiBox: document.getElementById("inspectorDoiBox"),
+  inspectorAbstract: document.getElementById("inspectorAbstract"),
+  inspectorActions: document.getElementById("inspectorActions"),
+  inspectorCloseBtn: document.getElementById("inspectorCloseBtn"),
+  inspectorPrevBtn: document.getElementById("inspectorPrevBtn"),
+  inspectorNextBtn: document.getElementById("inspectorNextBtn"),
 };
 
 function escapeHtml(text) {
@@ -94,6 +113,35 @@ function announce(message) {
   els.liveAnnouncer.textContent = message;
 }
 
+function showToast(message) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.textContent = message;
+  els.toastRegion.appendChild(el);
+  setTimeout(() => el.remove(), 2400);
+}
+
+async function copyText(text, successMsg) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    showToast(successMsg);
+    announce(successMsg);
+  } catch {
+    showToast("Clipboard unavailable in this browser.");
+  }
+}
+
 function formatDate(iso) {
   if (!iso) return "";
   try {
@@ -106,7 +154,52 @@ function formatDate(iso) {
   }
 }
 
-/* Navigation between Workspace / Research runs / Methodology */
+/* Color scheme toggle (system-aware two-state toggle) */
+const darkMedia = window.matchMedia("(prefers-color-scheme: dark)");
+
+function getSystemScheme() {
+  return darkMedia.matches ? "dark" : "light";
+}
+
+function getEffectiveScheme() {
+  const content = els.colorMeta.getAttribute("content");
+  if (content === "light" || content === "dark") return content;
+  return getSystemScheme();
+}
+
+function syncThemeLabel() {
+  const next = getEffectiveScheme() === "dark" ? "light" : "dark";
+  const label = `Switch to ${next} theme`;
+  els.themeToggleBtn.setAttribute("aria-label", label);
+  els.themeToggleLabel.textContent = label;
+}
+
+els.themeToggleBtn.addEventListener("click", () => {
+  const target = getEffectiveScheme() === "dark" ? "light" : "dark";
+  const system = getSystemScheme();
+  try {
+    if (target === system) {
+      localStorage.removeItem("color-scheme");
+    } else {
+      localStorage.setItem("color-scheme", target);
+    }
+  } catch {}
+  els.colorMeta.setAttribute("content", target === system ? "light dark" : target);
+  syncThemeLabel();
+});
+
+window.addEventListener("storage", (e) => {
+  if (e.key === "color-scheme") {
+    const val = e.newValue === "light" || e.newValue === "dark" ? e.newValue : "light dark";
+    els.colorMeta.setAttribute("content", val);
+    syncThemeLabel();
+  }
+});
+
+darkMedia.addEventListener("change", syncThemeLabel);
+syncThemeLabel();
+
+/* Navigation between views */
 function switchView(viewName) {
   els.viewPanels.forEach((panel) => {
     panel.hidden = panel.dataset.viewPanel !== viewName;
@@ -133,19 +226,10 @@ els.navLinks.forEach((btn) => {
   btn.addEventListener("click", () => switchView(btn.dataset.view));
 });
 
-/* Settings disclosure and live summary */
+/* Settings & Composer controls */
 function updateSettingsSummary() {
-  const sources = [];
-  if (els.srcArxiv.checked) sources.push("arXiv");
-  if (els.srcCrossref.checked) sources.push("Crossref");
-  const srcText = sources.length ? sources.join(" + ") : "arXiv + Crossref";
-  const count = els.perSourceSelect.value;
-  const aiText = els.enableAiCheckbox.checked && state.llmConfigured
-    ? "AI enabled"
-    : "Metadata-only";
-  els.settingsSummaryText.textContent = `${srcText} · ${count} per source · ${aiText}`;
   if (!state.isRunning) {
-    els.runSubmitBtn.textContent =
+    els.runSubmitLabel.textContent =
       els.enableAiCheckbox.checked && state.llmConfigured
         ? "Generate research brief"
         : "Search papers without AI synthesis";
@@ -170,6 +254,13 @@ els.exampleChips.forEach((chip) => {
   });
 });
 
+els.topicInput.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+    e.preventDefault();
+    els.form.requestSubmit();
+  }
+});
+
 function showTopicError(message) {
   els.topicError.textContent = message;
   els.topicError.hidden = false;
@@ -185,7 +276,7 @@ els.topicInput.addEventListener("input", () => {
   if (els.topicInput.value.trim()) clearTopicError();
 });
 
-/* Accessible Tabs with keyboard + beforematch support */
+/* Accessible Tabs */
 function selectTab(targetName, shouldFocusTab = false) {
   let selectedTab = null;
   els.tabs.forEach((tab) => {
@@ -225,23 +316,15 @@ els.tabs.forEach((tab, index) => {
     else if (e.key === "End") nextIdx = els.tabs.length - 1;
     if (nextIdx !== null) {
       e.preventDefault();
-      const targetTab = els.tabs[nextIdx];
-      selectTab(targetTab.dataset.tabTarget, true);
+      selectTab(els.tabs[nextIdx].dataset.tabTarget, true);
     }
-  });
-});
-
-els.tabPanels.forEach((panel) => {
-  panel.addEventListener("beforematch", () => {
-    const name = panel.id.replace("panel-", "");
-    selectTab(name);
   });
 });
 
 /* Safe text & citation rendering */
 function linkCitations(escapedHtml) {
   return escapedHtml.replace(/\[(\d+)\]/g, (_, num) => {
-    return `<button type="button" class="cite-chip" data-cite-id="${num}" aria-label="Jump to paper ${num}">[${num}]</button>`;
+    return `<button type="button" class="cite-chip" data-cite-id="${num}" aria-label="Inspect paper ${num}">[${num}]</button>`;
   });
 }
 
@@ -302,46 +385,128 @@ function renderMarkdownSafe(markdownText) {
   return out.join("");
 }
 
-function jumpToPaper(paperId) {
-  selectTab("papers");
-  els.paperSearchInput.value = "";
-  els.paperSourceFilter.value = "all";
-  els.paperAbstractFilter.value = "all";
-  applyPaperFilters();
+/* BibTeX helper for single paper */
+function formatPaperBibtex(p) {
+  const authors = (p.authors && p.authors.length) ? p.authors : ["Unknown"];
+  const last = (authors[0].split(/\s+/).pop() || "paper").replace(/[^a-zA-Z0-9]/g, "").toLowerCase() || "paper";
+  const yr = String(p.year || "nd").replace(/[^0-9]/g, "") || "nd";
+  const key = `${last}${yr}_${p.id}`;
+  const kind = p.is_preprint ? "misc" : "article";
+  const fields = [
+    `  title = {${p.title || ""}}`,
+    `  author = {${authors.join(" and ")}}`,
+    `  year = {${p.year || ""}}`,
+  ];
+  if (p.doi) fields.push(`  doi = {${p.doi}}`);
+  if (p.url) fields.push(`  url = {${p.url}}`);
+  if (p.is_preprint) fields.push("  note = {arXiv preprint}");
+  return `@${kind}{${key},\n${fields.join(",\n")}\n}`;
+}
 
-  const row = document.getElementById(`paper-row-${paperId}`);
-  if (!row) return;
-  const details = row.querySelector("details");
-  if (details) details.open = true;
+/* Native Slide-Over Paper Inspector Dialog */
+function renderInspectorAt(index) {
+  const papers = state.activeRun?.papers || [];
+  if (index < 0 || index >= papers.length) return;
+  state.inspectedIndex = index;
+  const p = papers[index];
+  const doiCheck = (state.activeRun?.doi_checks || []).find((d) => d.evidence_id === p.id);
 
-  document.querySelectorAll(".paper-row-highlight").forEach((r) => r.classList.remove("paper-row-highlight"));
-  row.classList.add("paper-row-highlight");
-  row.scrollIntoView({ behavior: "smooth", block: "center" });
-  const focusTarget = row.querySelector("summary, a");
-  if (focusTarget) focusTarget.focus({ preventScroll: true });
+  els.inspectorBadges.innerHTML = `
+    <span class="badge badge-neutral">Evidence [${p.id}]</span>
+    <span class="badge ${p.is_preprint ? "badge-info" : "badge-neutral"}">${escapeHtml(p.source)}${p.is_preprint ? " · Preprint" : ""}</span>
+    <span class="badge badge-neutral">${escapeHtml(p.year)}</span>
+    <span class="badge ${p.abstract_available ? "badge-success" : "badge-warning"}">${p.abstract_available ? "Abstract available" : "Abstract missing"}</span>
+  `;
+  els.inspectorTitle.textContent = p.title;
+  els.inspectorAuthors.textContent = (p.authors || []).join(", ") || "Authors not supplied";
+
+  if (p.doi) {
+    const crStatus = doiCheck?.status || "Not checked";
+    const sim = doiCheck?.title_similarity !== null && doiCheck?.title_similarity !== undefined
+      ? ` (similarity: ${doiCheck.title_similarity.toFixed(3)})`
+      : "";
+    els.inspectorDoiBox.innerHTML = `
+      <div><strong>DOI:</strong> <code>${escapeHtml(p.doi)}</code></div>
+      <div><strong>Crossref check:</strong> ${escapeHtml(crStatus)}${escapeHtml(sim)}</div>
+    `;
+  } else {
+    els.inspectorDoiBox.innerHTML = `<div><strong>DOI:</strong> Not supplied by source</div>`;
+  }
+
+  els.inspectorAbstract.textContent = p.abstract || "No abstract supplied by source.";
+  els.inspectorPrevBtn.disabled = index === 0;
+  els.inspectorNextBtn.disabled = index >= papers.length - 1;
+
+  els.inspectorActions.innerHTML = `
+    <button type="button" class="btn-secondary" data-copy-bib-id="${p.id}">Copy BibTeX</button>
+    ${p.url ? `<a class="btn-secondary" href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">Open source ↗</a>` : ""}
+    ${p.open_pdf ? `<a class="btn-secondary" href="${escapeHtml(p.open_pdf)}" target="_blank" rel="noopener noreferrer">Open PDF ↗</a>` : ""}
+  `;
+}
+
+function openInspectorById(paperId) {
+  const papers = state.activeRun?.papers || [];
+  const idx = papers.findIndex((p) => String(p.id) === String(paperId));
+  if (idx < 0) return;
+  renderInspectorAt(idx);
+  if (!els.inspectorDialog.open) {
+    els.inspectorDialog.showModal();
+  }
+}
+
+els.inspectorCloseBtn.addEventListener("click", () => els.inspectorDialog.close());
+els.inspectorPrevBtn.addEventListener("click", () => renderInspectorAt(state.inspectedIndex - 1));
+els.inspectorNextBtn.addEventListener("click", () => renderInspectorAt(state.inspectedIndex + 1));
+
+// Mandatory fallback for browsers without closedby="any" (e.g. Safari)
+if (!("closedBy" in HTMLDialogElement.prototype)) {
+  const outside = (e, dialog) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  let pressedOutside = false;
+  els.inspectorDialog.addEventListener("pointerdown", (e) => {
+    pressedOutside = outside(e, els.inspectorDialog);
+  });
+  els.inspectorDialog.addEventListener("pointerup", (e) => {
+    if (pressedOutside && outside(e, els.inspectorDialog)) {
+      els.inspectorDialog.close();
+    }
+  });
 }
 
 document.addEventListener("click", (e) => {
-  const chip = e.target.closest("[data-cite-id]");
-  if (chip) {
-    jumpToPaper(chip.dataset.citeId);
+  const cite = e.target.closest("[data-cite-id]");
+  if (cite) {
+    openInspectorById(cite.dataset.citeId);
+    return;
+  }
+  const inspectBtn = e.target.closest("[data-inspect-id]");
+  if (inspectBtn) {
+    openInspectorById(inspectBtn.dataset.inspectId);
+    return;
+  }
+  const bibBtn = e.target.closest("[data-copy-bib-id]");
+  if (bibBtn) {
+    const p = (state.activeRun?.papers || []).find((x) => String(x.id) === String(bibBtn.dataset.copyBibId));
+    if (p) copyText(formatPaperBibtex(p), `Copied BibTeX for [${p.id}]`);
   }
 });
 
-/* Stepper UI */
-const STEP_ICONS = {
-  waiting: "○",
-  active: "●",
-  completed: "✓",
-  warning: "!",
-  failed: "✕",
-  skipped: "—",
+/* Stepper UI with crisp SVG icons */
+const STEP_SVGS = {
+  waiting: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/></svg>`,
+  active: `<svg class="step-spinner" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>`,
+  completed: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>`,
+  warning: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>`,
+  failed: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/></svg>`,
+  skipped: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg>`,
 };
 
 function resetStepper() {
   els.stepperItems.forEach((item) => {
     item.dataset.state = "waiting";
-    item.querySelector(".step-icon").textContent = STEP_ICONS.waiting;
+    item.querySelector(".step-icon").innerHTML = STEP_SVGS.waiting;
     item.querySelector(".step-detail").textContent = "Waiting…";
   });
   els.progressStatusBadge.className = "badge badge-info";
@@ -353,14 +518,14 @@ function updateStepper(stepKey, stateName, detail) {
   const item = document.querySelector(`.stepper-item[data-step="${stepKey}"]`);
   if (!item) return;
   item.dataset.state = stateName;
-  item.querySelector(".step-icon").textContent = STEP_ICONS[stateName] || "•";
+  item.querySelector(".step-icon").innerHTML = STEP_SVGS[stateName] || STEP_SVGS.waiting;
   item.querySelector(".step-detail").textContent = detail || "";
   if (stateName === "active") {
     els.progressSummaryLine.textContent = detail;
   }
 }
 
-/* Sortable tables preserving existing DOM rows */
+/* Sortable tables */
 function setupSortableTable(tableEl, statusEl) {
   const tbody = tableEl.tBodies[0];
   tableEl.tHead.addEventListener("click", (e) => {
@@ -384,11 +549,7 @@ function setupSortableTable(tableEl, statusEl) {
       if (type === "number") {
         const na = Number(va);
         const nb = Number(vb);
-        const validA = !Number.isNaN(na);
-        const validB = !Number.isNaN(nb);
-        if (validA && validB) return factor * (na - nb);
-        if (validA) return -1;
-        if (validB) return 1;
+        if (!Number.isNaN(na) && !Number.isNaN(nb)) return factor * (na - nb);
       }
       return factor * collator.compare(va, vb);
     });
@@ -407,33 +568,61 @@ function setupSortableTable(tableEl, statusEl) {
 setupSortableTable(els.papersTable, els.papersTableStatus);
 setupSortableTable(els.doisTable, els.doisTableStatus);
 
-/* Paper filters */
+/* Paper filters (segmented pills + search) */
 function applyPaperFilters() {
   const query = els.paperSearchInput.value.trim().toLowerCase();
-  const srcFilter = els.paperSourceFilter.value;
-  const absFilter = els.paperAbstractFilter.value;
+  const mode = state.activePaperFilter;
+  const total = els.papersTableBody.rows.length;
 
   let visible = 0;
   for (const row of els.papersTableBody.rows) {
     const text = row.dataset.searchText || "";
     const source = row.dataset.source || "";
-    const hasAbs = row.dataset.hasAbstract || "no";
-    const match =
-      (!query || text.includes(query)) &&
-      (srcFilter === "all" || source === srcFilter) &&
-      (absFilter === "all" || hasAbs === absFilter);
+    const hasAbs = row.dataset.hasAbstract === "yes";
+    const matchMode =
+      mode === "all" ||
+      (mode === "arxiv" && source === "arXiv") ||
+      (mode === "crossref" && source === "Crossref") ||
+      (mode === "abstract" && hasAbs);
+    const match = matchMode && (!query || text.includes(query));
     row.hidden = !match;
     if (match) visible++;
   }
-  els.papersEmptyFilterMsg.hidden = visible > 0 || els.papersTableBody.rows.length === 0;
+  els.papersMatchCount.textContent = total ? `Showing ${visible} of ${total}` : "";
+  els.papersEmptyFilterMsg.hidden = visible > 0 || total === 0;
 }
 
-[els.paperSearchInput, els.paperSourceFilter, els.paperAbstractFilter].forEach((el) => {
-  el.addEventListener("input", applyPaperFilters);
-  el.addEventListener("change", applyPaperFilters);
+els.filterPills.forEach((pill) => {
+  pill.addEventListener("click", () => {
+    state.activePaperFilter = pill.dataset.paperFilter;
+    els.filterPills.forEach((p) => p.setAttribute("aria-pressed", String(p === pill)));
+    applyPaperFilters();
+  });
 });
 
+els.paperSearchInput.addEventListener("input", applyPaperFilters);
+
 /* Render full run results */
+function renderSignalBars(container, items) {
+  const maxVal = Math.max(1, ...items.map((x) => x.count));
+  container.innerHTML = items
+    .map((item) => {
+      const pct = Math.round((item.count / maxVal) * 100);
+      return `
+        <div class="signal-row">
+          <div class="signal-meta">
+            <span>${escapeHtml(item.label)}</span>
+            <strong>${item.count}</strong>
+          </div>
+          <div class="signal-track" aria-hidden="true">
+            <div class="signal-fill" style="width: ${pct}%"></div>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
 function renderRun(run) {
   state.activeRun = run;
   els.emptyResultsState.hidden = true;
@@ -441,9 +630,7 @@ function renderRun(run) {
 
   els.resultTopicHeading.textContent = run.topic;
   els.resultTimestamp.textContent = formatDate(run.created_at);
-  els.resultModelBadge.textContent = run.ai_enabled && run.model_id
-    ? `Model: ${run.model_id}`
-    : "Metadata-only mode";
+  els.resultModelBadge.textContent = run.ai_enabled && run.model_id ? run.model_id : "Metadata-only";
 
   const statusMap = {
     Completed: "badge-success",
@@ -454,11 +641,12 @@ function renderRun(run) {
   els.resultStatusBadge.className = `badge ${statusMap[run.status] || "badge-neutral"}`;
   els.resultStatusBadge.textContent = run.status;
 
+  const hasPapers = Boolean(run.papers && run.papers.length);
   els.exportMdBtn.disabled = !run.research_brief;
-  els.exportCsvBtn.disabled = !(run.papers && run.papers.length);
+  els.exportCsvBtn.disabled = !hasPapers;
+  els.exportBibBtn.disabled = !hasPapers;
   els.copySummaryBtn.disabled = !run.research_brief;
 
-  // Warnings
   els.runWarningsContainer.innerHTML = "";
   if (run.warnings && run.warnings.length) {
     els.runWarningsContainer.hidden = false;
@@ -472,7 +660,6 @@ function renderRun(run) {
     els.runWarningsContainer.hidden = true;
   }
 
-  // Metrics
   els.metricRecords.textContent = String(run.metrics.records_retrieved);
   els.metricAbstracts.textContent = String(run.metrics.abstracts_available);
   els.metricSources.textContent = String(run.metrics.sources_queried);
@@ -480,29 +667,24 @@ function renderRun(run) {
   els.metricDois.textContent = String(run.metrics.dois_checked);
   els.metricRoundsNote.textContent = `${run.rounds_used} search round(s) used`;
 
-  // Overview brief & critic
   els.criticStatusChip.textContent = `Critic: ${run.critic_status || "N/A"}`;
   els.renderedBrief.innerHTML = renderMarkdownSafe(run.research_brief);
 
-  // Exploratory keyword signals chart
-  const signals = run.theme_signals || [];
-  const maxSignal = Math.max(1, ...signals.map((s) => s.count));
-  els.themeSignalsChart.innerHTML = signals
-    .map((s) => {
-      const pct = Math.round((s.count / maxSignal) * 100);
-      return `
-        <div class="signal-row">
-          <div class="signal-meta">
-            <span>${escapeHtml(s.theme)}</span>
-            <strong>${s.count}</strong>
-          </div>
-          <div class="signal-track" aria-hidden="true">
-            <div class="signal-fill" style="width: ${pct}%"></div>
-          </div>
-        </div>
-      `;
-    })
-    .join("");
+  // Charts
+  renderSignalBars(
+    els.themeSignalsChart,
+    (run.theme_signals || []).map((s) => ({ label: s.theme, count: s.count }))
+  );
+
+  const yearMap = new Map();
+  for (const p of run.papers || []) {
+    const y = String(p.year || "Unknown");
+    yearMap.set(y, (yearMap.get(y) || 0) + 1);
+  }
+  const yearItems = [...yearMap.entries()]
+    .sort((a, b) => collator.compare(b[0], a[0]))
+    .map(([label, count]) => ({ label, count }));
+  renderSignalBars(els.yearTimelineChart, yearItems.length ? yearItems : [{ label: "No records", count: 0 }]);
 
   // Limitations
   const limitations = [
@@ -515,41 +697,44 @@ function renderRun(run) {
     .map((item) => `<li>${escapeHtml(item)}</li>`)
     .join("");
 
-  // Papers table
+  // 5-column Papers table
   els.papersTableBody.innerHTML = "";
   for (const p of run.papers || []) {
     const tr = document.createElement("tr");
-    tr.id = `paper-row-${p.id}`;
-    const authorsStr = (p.authors || []).slice(0, 3).join(", ") || "Not supplied";
-    tr.dataset.searchText = `${p.title} ${authorsStr} ${p.source}`.toLowerCase();
+    const authorsStr = (p.authors || []).slice(0, 3).join(", ") || "Authors not supplied";
+    tr.dataset.searchText = `${p.title} ${authorsStr} ${p.source} ${p.doi || ""}`.toLowerCase();
     tr.dataset.source = p.source;
     tr.dataset.hasAbstract = p.abstract_available ? "yes" : "no";
 
     const yearVal = /^\d{4}$/.test(String(p.year)) ? p.year : "0";
+    const sourceLabel = p.is_preprint ? "arXiv · Preprint" : "Crossref";
     const sourceBadge = p.is_preprint
-      ? `<span class="badge badge-info">arXiv · Preprint</span>`
-      : `<span class="badge badge-neutral">Crossref</span>`;
+      ? `<span class="badge badge-info">${sourceLabel}</span>`
+      : `<span class="badge badge-neutral">${sourceLabel}</span>`;
     const absBadge = p.abstract_available
-      ? `<span class="badge badge-success">Available</span>`
-      : `<span class="badge badge-warning">Missing</span>`;
+      ? `<span class="badge badge-success">Abstract</span>`
+      : `<span class="badge badge-warning">No abstract</span>`;
 
     tr.innerHTML = `
-      <td data-label="ID" data-value="${p.id}"><strong>[${p.id}]</strong></td>
-      <td data-label="Title" data-value="${escapeHtml(p.title)}">
-        <span class="paper-title-main">${escapeHtml(p.title)}</span>
-        ${p.doi ? `<small class="meta-text">DOI: ${escapeHtml(p.doi)}</small>` : ""}
-        <details class="paper-abstract-details">
-          <summary class="paper-abstract-summary">${p.abstract_available ? "View abstract" : "Abstract note"}</summary>
-          <p class="paper-abstract-body">${escapeHtml(p.abstract)}</p>
-        </details>
+      <td class="num-cell" data-label="ID" data-value="${p.id}"><strong>[${p.id}]</strong></td>
+      <td data-label="Paper" data-value="${escapeHtml(p.title)}">
+        <span class="paper-cell-title">${escapeHtml(p.title)}</span>
+        <div class="paper-cell-meta">
+          <span>${escapeHtml(authorsStr)}</span>
+          ${p.doi ? `<code>DOI: ${escapeHtml(p.doi)}</code>` : ""}
+        </div>
       </td>
-      <td data-label="Year" data-value="${yearVal}">${escapeHtml(p.year)}</td>
-      <td data-label="Source" data-value="${escapeHtml(p.source)}">${sourceBadge}</td>
-      <td data-label="Authors">${escapeHtml(authorsStr)}</td>
-      <td data-label="Abstract">${absBadge}</td>
-      <td data-label="Open source">
-        ${p.url ? `<a href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">Open source ↗</a>` : "—"}
-        ${p.open_pdf ? `<br><a href="${escapeHtml(p.open_pdf)}" target="_blank" rel="noopener noreferrer">Open PDF ↗</a>` : ""}
+      <td class="num-cell" data-label="Year" data-value="${yearVal}">${escapeHtml(p.year)}</td>
+      <td data-label="Source" data-value="${escapeHtml(p.source)}">
+        <div style="display:grid;gap:5px;justify-items:start;">${sourceBadge}${absBadge}</div>
+      </td>
+      <td data-label="Actions">
+        <div class="paper-actions-cell">
+          <button type="button" class="btn-secondary" data-inspect-id="${p.id}">Inspect</button>
+          <button type="button" class="btn-secondary" data-copy-bib-id="${p.id}">BibTeX</button>
+          ${p.url ? `<a class="btn-secondary" href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">Source ↗</a>` : ""}
+          ${p.open_pdf ? `<a class="btn-secondary" href="${escapeHtml(p.open_pdf)}" target="_blank" rel="noopener noreferrer">PDF ↗</a>` : ""}
+        </div>
       </td>
     `;
     els.papersTableBody.appendChild(tr);
@@ -624,11 +809,11 @@ function renderRun(run) {
       ? d.title_similarity
       : -1;
     tr.innerHTML = `
-      <td data-label="ID" data-value="${d.evidence_id}">[${d.evidence_id}]</td>
+      <td class="num-cell" data-label="ID" data-value="${d.evidence_id}">[${d.evidence_id}]</td>
       <td data-label="Retrieved title">${escapeHtml(d.title)}</td>
       <td data-label="DOI">${d.doi ? `<code>${escapeHtml(d.doi)}</code>` : "—"}</td>
       <td data-label="Verification"><span class="badge ${statusClass}">${escapeHtml(d.status)}</span></td>
-      <td data-label="Similarity" data-value="${simVal}">${simVal >= 0 ? simVal.toFixed(3) : "—"}</td>
+      <td class="num-cell" data-label="Similarity" data-value="${simVal}">${simVal >= 0 ? simVal.toFixed(3) : "—"}</td>
       <td data-label="Crossref title">${escapeHtml(d.crossref_title || "—")}</td>
     `;
     els.doisTableBody.appendChild(tr);
@@ -677,7 +862,7 @@ els.form.addEventListener("submit", (e) => {
 
   state.isRunning = true;
   els.runSubmitBtn.disabled = true;
-  els.runSubmitBtn.textContent = "Working on your research brief…";
+  els.runSubmitLabel.textContent = "Working on your research brief…";
   els.progressCard.hidden = false;
   resetStepper();
   announce("Started research run.");
@@ -749,32 +934,14 @@ els.exportCsvBtn.addEventListener("click", () => {
   window.location.href = `/api/runs/${encodeURIComponent(state.activeRun.run_id)}/export/csv`;
 });
 
-let copyTimer = null;
-els.copySummaryBtn.addEventListener("click", async () => {
+els.exportBibBtn.addEventListener("click", () => {
+  if (!state.activeRun) return;
+  window.location.href = `/api/runs/${encodeURIComponent(state.activeRun.run_id)}/export/bibtex`;
+});
+
+els.copySummaryBtn.addEventListener("click", () => {
   if (!state.activeRun?.research_brief) return;
-  const text = state.activeRun.research_brief;
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-    } else {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      ta.remove();
-    }
-    els.copySummaryBtn.textContent = "Copied!";
-    if (copyTimer) clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => {
-      els.copySummaryBtn.textContent = "Copy brief";
-    }, 1500);
-    announce("Research brief copied to clipboard.");
-  } catch {
-    announce("Clipboard copy unavailable in this browser.");
-  }
+  copyText(state.activeRun.research_brief, "Research brief copied to clipboard.");
 });
 
 /* History & Server Health */
@@ -798,7 +965,10 @@ async function loadRunHistory() {
             <strong>${escapeHtml(r.topic)}</strong>
             <div class="meta-text">${escapeHtml(formatDate(r.created_at))} · ${r.metrics?.records_retrieved ?? 0} records · ${escapeHtml(r.status)}</div>
           </div>
-          <button type="button" class="btn-secondary" data-open-run="${escapeHtml(r.run_id)}">Open run</button>
+          <div class="run-history-actions">
+            <button type="button" class="btn-secondary" data-open-run="${escapeHtml(r.run_id)}">Open run</button>
+            <button type="button" class="btn-secondary btn-danger-ghost" data-delete-run="${escapeHtml(r.run_id)}">Delete</button>
+          </div>
         </div>`
       )
       .join("")}</div>`;
@@ -813,6 +983,22 @@ async function loadRunHistory() {
           selectTab("overview");
           switchView("workspace");
           els.resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    });
+
+    els.runsHistoryContainer.querySelectorAll("[data-delete-run]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const runId = btn.dataset.deleteRun;
+        const resp = await fetch(`/api/runs/${encodeURIComponent(runId)}`, { method: "DELETE" });
+        if (resp.ok) {
+          if (state.activeRun?.run_id === runId) {
+            state.activeRun = null;
+            els.resultsSection.hidden = true;
+            els.emptyResultsState.hidden = false;
+          }
+          showToast("Run deleted.");
+          loadRunHistory();
         }
       });
     });
@@ -835,7 +1021,7 @@ async function init() {
       els.enableAiCheckbox.checked = false;
       els.enableAiCheckbox.disabled = true;
       els.aiModeNote.textContent =
-        "No GROQ_API_KEY set on server. Public API retrieval & DOI checks remain active.";
+        "No GROQ_API_KEY configured on server. Public API retrieval & DOI checks remain active.";
     } else {
       els.enableAiCheckbox.disabled = false;
     }

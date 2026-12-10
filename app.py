@@ -72,6 +72,46 @@ def _get_run(run_id: str) -> dict[str, Any] | None:
         return _RUNS.get(run_id)
 
 
+def _delete_run(run_id: str) -> bool:
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{4,32}", run_id):
+        return False
+    with _RUNS_LOCK:
+        existed = run_id in _RUNS
+        _RUNS.pop(run_id, None)
+        path = RUNS_DIR / f"{run_id}.json"
+        if path.exists():
+            path.unlink()
+            existed = True
+    return existed
+
+
+def _bib_escape(value: str) -> str:
+    return str(value or "").replace("{", "\\{").replace("}", "\\}")
+
+
+def _format_bibtex(run: dict[str, Any]) -> bytes:
+    entries: list[str] = []
+    for p in run.get("papers", []):
+        authors = p.get("authors") or ["Unknown"]
+        first_last = re.sub(r"[^a-zA-Z0-9]", "", authors[0].split()[-1].lower()) or "paper"
+        year = re.sub(r"[^0-9]", "", str(p.get("year") or "")) or "nd"
+        cite_key = f"{first_last}{year}_{p.get('id', 0)}"
+        entry_type = "misc" if p.get("is_preprint") else "article"
+        fields = [
+            f"  title = {{{_bib_escape(p.get('title', ''))}}}",
+            f"  author = {{{_bib_escape(' and '.join(authors))}}}",
+            f"  year = {{{_bib_escape(str(p.get('year', '')))}}}",
+        ]
+        if p.get("doi"):
+            fields.append(f"  doi = {{{_bib_escape(p['doi'])}}}")
+        if p.get("url"):
+            fields.append(f"  url = {{{_bib_escape(p['url'])}}}")
+        if p.get("is_preprint"):
+            fields.append("  note = {arXiv preprint}")
+        entries.append(f"@{entry_type}{{{cite_key},\n" + ",\n".join(fields) + "\n}")
+    return ("\n\n".join(entries) + "\n").encode("utf-8")
+
+
 def _format_csv(run: dict[str, Any]) -> bytes:
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -143,7 +183,7 @@ class ResearchPilotHandler(SimpleHTTPRequestHandler):
             self._handle_sse_run(parsed.query)
             return
 
-        m_export = re.fullmatch(r"/api/runs/([a-zA-Z0-9_-]+)/export/(markdown|csv)", path)
+        m_export = re.fullmatch(r"/api/runs/([a-zA-Z0-9_-]+)/export/(markdown|csv|bibtex)", path)
         if m_export:
             run_id, fmt = m_export.groups()
             run = _get_run(run_id)
@@ -156,11 +196,17 @@ class ResearchPilotHandler(SimpleHTTPRequestHandler):
                     "text/markdown; charset=utf-8",
                     f"research_brief_{run_id}.md",
                 )
-            else:
+            elif fmt == "csv":
                 self._send_download(
                     _format_csv(run),
                     "text/csv; charset=utf-8",
                     f"research_sources_{run_id}.csv",
+                )
+            else:
+                self._send_download(
+                    _format_bibtex(run),
+                    "application/x-bibtex; charset=utf-8",
+                    f"research_sources_{run_id}.bib",
                 )
             return
 
@@ -174,6 +220,18 @@ class ResearchPilotHandler(SimpleHTTPRequestHandler):
             return
 
         self._serve_static(path)
+
+    def do_DELETE(self) -> None:
+        parsed = urlparse(self.path)
+        m_run = re.fullmatch(r"/api/runs/([a-zA-Z0-9_-]+)", parsed.path)
+        if not m_run:
+            self._send_json({"error": "Not found."}, HTTPStatus.NOT_FOUND)
+            return
+        deleted = _delete_run(m_run.group(1))
+        if not deleted:
+            self._send_json({"error": "Run not found."}, HTTPStatus.NOT_FOUND)
+            return
+        self._send_json({"ok": True})
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)

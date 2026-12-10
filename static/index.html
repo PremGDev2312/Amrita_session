@@ -3,6 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const savedScheme = localStorage.getItem("color-scheme");
+      if (savedScheme === "light" || savedScheme === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = savedScheme;
+      }
+    } catch {}
+  </script>
   <title>Workspace | ResearchPilot — AI Research Assistant</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -12,8 +21,11 @@
   <header class="site-header">
     <div class="header-inner">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">+</span>
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="9" opacity=".25"/></svg>
+        </span>
         <span class="brand-name">ResearchPilot</span>
+        <span class="brand-tag">Workshop Edition</span>
       </div>
 
       <nav aria-label="Primary" class="primary-nav">
@@ -22,165 +34,168 @@
         <button type="button" class="nav-link" data-view="methodology">Methodology</button>
       </nav>
 
-      <div class="server-pill" id="serverStatusPill" role="status">
-        <span class="status-dot" aria-hidden="true"></span>
-        <span id="serverStatusText">Checking server…</span>
+      <div class="header-actions">
+        <div class="server-pill" id="serverStatusPill" role="status">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="serverStatusText">Checking server…</span>
+        </div>
+
+        <button type="button" id="themeToggleBtn" class="icon-btn" aria-label="Switch color theme">
+          <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          <span class="visually-hidden" id="themeToggleLabel">Switch color theme</span>
+        </button>
       </div>
     </div>
   </header>
 
   <div id="liveAnnouncer" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
 
   <main id="main-content" tabindex="-1" class="page-shell">
     <!-- VIEW 1: WORKSPACE -->
     <section id="view-workspace" data-view-panel="workspace">
       <div class="page-intro">
-        <p class="eyebrow">AI RESEARCH WORKSPACE</p>
+        <p class="eyebrow">SCHOLARLY EVIDENCE WORKSPACE</p>
         <h1>Explore a research topic</h1>
-        <p class="subtitle">Find scholarly records from public APIs, inspect abstract coverage, generate a referenced brief, and verify DOIs with Crossref.</p>
+        <p class="subtitle">Retrieve scholarly metadata from public APIs, inspect abstract coverage, synthesize a citation-checked brief, and verify DOIs with Crossref.</p>
       </div>
 
       <div class="workspace-grid">
         <div class="workspace-primary">
-          <form id="researchForm" class="card form-card" novalidate>
-            <div class="field-group">
+          <!-- UNIFIED COMMAND COMPOSER -->
+          <form id="researchForm" class="card composer-card" novalidate>
+            <div class="composer-top">
               <label for="topicInput" class="field-label">Research topic</label>
-              <p id="topicHint" class="field-hint">Use a focused topic or include an application area.</p>
-              <textarea
-                id="topicInput"
-                name="topic"
-                rows="3"
-                placeholder="e.g., Explainable AI for early disease detection"
-                aria-describedby="topicHint topicError"
-                required
-              >Generative AI in higher education</textarea>
-              <p id="topicError" class="field-error" role="alert" hidden>Enter a research topic to continue.</p>
+              <span id="topicHint" class="field-hint-inline">Press <kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>Enter</kbd> to run</span>
             </div>
 
+            <textarea
+              id="topicInput"
+              name="topic"
+              rows="3"
+              placeholder="e.g., Explainable AI for early medical diagnosis"
+              aria-describedby="topicHint topicError"
+              required
+            >Generative AI in higher education</textarea>
+            <p id="topicError" class="field-error" role="alert" hidden>Enter a research topic to continue.</p>
+
             <div class="example-row" aria-label="Example research topics">
-              <span class="example-label">Examples:</span>
+              <span class="example-label">Try:</span>
               <button type="button" class="chip" data-example="Generative AI in higher education">Generative AI in higher education</button>
-              <button type="button" class="chip" data-example="Explainable AI for medical diagnosis">Explainable AI in medical diagnosis</button>
+              <button type="button" class="chip" data-example="Explainable AI for medical diagnosis">Explainable AI for medical diagnosis</button>
               <button type="button" class="chip" data-example="Machine learning for crop disease detection">Crop disease detection</button>
               <button type="button" class="chip" data-example="Cybersecurity threat detection using machine learning">Cybersecurity with ML</button>
             </div>
 
-            <div class="disclosure-block">
-              <button
-                type="button"
-                id="settingsToggle"
-                class="disclosure-trigger"
-                aria-expanded="false"
-                aria-controls="settingsPanel"
-              >
-                <span class="disclosure-chevron" aria-hidden="true">▸</span>
-                <span>Run settings</span>
-                <span class="disclosure-summary" id="settingsSummaryText">arXiv + Crossref · 4 per source · AI enabled</span>
-              </button>
+            <div class="composer-toolbar">
+              <div class="toolbar-controls" role="group" aria-label="Run configuration">
+                <label class="pill-toggle" for="srcArxiv">
+                  <input type="checkbox" id="srcArxiv" name="sources" value="arxiv" checked>
+                  <span>arXiv</span>
+                </label>
+                <label class="pill-toggle" for="srcCrossref">
+                  <input type="checkbox" id="srcCrossref" name="sources" value="crossref" checked>
+                  <span>Crossref</span>
+                </label>
 
-              <div id="settingsPanel" class="disclosure-panel" hidden>
-                <fieldset class="settings-fieldset">
-                  <legend class="settings-legend">Public scholarly sources (metadata &amp; available abstracts, not guaranteed full text)</legend>
-                  <div class="source-cards">
-                    <label class="source-card" for="srcArxiv">
-                      <input type="checkbox" id="srcArxiv" name="sources" value="arxiv" checked>
-                      <span>
-                        <strong>arXiv</strong>
-                        <small>Open-access preprints &amp; abstracts (not peer-reviewed by default).</small>
-                      </span>
-                    </label>
-                    <label class="source-card" for="srcCrossref">
-                      <input type="checkbox" id="srcCrossref" name="sources" value="crossref" checked>
-                      <span>
-                        <strong>Crossref</strong>
-                        <small>Publisher metadata &amp; DOI records (abstracts depend on publisher deposits).</small>
-                      </span>
-                    </label>
-                  </div>
-                </fieldset>
+                <label class="select-pill" for="perSourceSelect">
+                  <span class="select-pill-label">Limit</span>
+                  <select id="perSourceSelect" name="per_source" aria-label="Records per source">
+                    <option value="3">3 / source</option>
+                    <option value="4" selected>4 / source</option>
+                    <option value="6">6 / source</option>
+                    <option value="8">8 / source</option>
+                  </select>
+                </label>
 
-                <div class="settings-row">
-                  <div class="setting-control">
-                    <label for="perSourceSelect" class="setting-label">Records per source</label>
-                    <select id="perSourceSelect" name="per_source">
-                      <option value="3">3 (fastest)</option>
-                      <option value="4" selected>4 (recommended demo)</option>
-                      <option value="6">6 (broader scan)</option>
-                      <option value="8">8 (max cap)</option>
-                    </select>
-                  </div>
-
-                  <div class="setting-control">
-                    <label class="toggle-control" for="enableAiCheckbox">
-                      <input type="checkbox" id="enableAiCheckbox" checked>
-                      <span>
-                        <strong>Enable AI synthesis (Groq)</strong>
-                        <small id="aiModeNote">Uses server-configured key; never enter secrets in browser.</small>
-                      </span>
-                    </label>
-                  </div>
-                </div>
+                <label class="pill-toggle" for="enableAiCheckbox">
+                  <input type="checkbox" id="enableAiCheckbox" checked>
+                  <span>AI synthesis</span>
+                </label>
               </div>
+
+              <button type="submit" id="runSubmitBtn" class="btn-primary">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <span id="runSubmitLabel">Generate research brief</span>
+              </button>
             </div>
 
-            <div class="cta-row">
-              <button type="submit" id="runSubmitBtn" class="btn-primary">Generate research brief</button>
-              <span class="trust-note">Uses public metadata and available abstracts. Results are exploratory, not exhaustive.</span>
+            <div class="composer-footer">
+              <span class="trust-note" id="aiModeNote">Uses public metadata and available abstracts. Exploratory, not exhaustive.</span>
+              <button type="button" id="settingsToggle" class="text-link-btn" aria-expanded="false" aria-controls="settingsPanel">
+                Source notes
+              </button>
+            </div>
+
+            <div id="settingsPanel" class="disclosure-panel" hidden>
+              <div class="source-notes-grid">
+                <div>
+                  <strong>arXiv</strong>
+                  <p>Open-access preprints &amp; abstracts across computing, math, and sciences (not peer-reviewed by default).</p>
+                </div>
+                <div>
+                  <strong>Crossref</strong>
+                  <p>Publisher DOI metadata across disciplines; abstracts are included only when deposited by the publisher.</p>
+                </div>
+              </div>
             </div>
           </form>
 
           <!-- SCREEN B: LIVE RUN PROGRESS -->
           <section id="progressCard" class="card progress-card" aria-labelledby="progressHeading" hidden>
             <div class="progress-header">
-              <h2 id="progressHeading">Building your research brief</h2>
+              <div class="progress-title-wrap">
+                <h2 id="progressHeading">Building your research brief</h2>
+                <p class="progress-subtitle" id="progressSummaryLine">Connecting to backend…</p>
+              </div>
               <span class="badge badge-info" id="progressStatusBadge">Running</span>
             </div>
-            <p class="progress-subtitle" id="progressSummaryLine">Connecting to backend…</p>
             <ol class="stepper" id="progressStepper">
               <li class="stepper-item" data-step="plan" data-state="waiting">
-                <span class="step-icon" aria-hidden="true">○</span>
+                <span class="step-icon" aria-hidden="true"></span>
                 <div class="step-body">
                   <strong>1. Search plan created</strong>
                   <span class="step-detail">Waiting…</span>
                 </div>
               </li>
               <li class="stepper-item" data-step="retrieve" data-state="waiting">
-                <span class="step-icon" aria-hidden="true">○</span>
+                <span class="step-icon" aria-hidden="true"></span>
                 <div class="step-body">
                   <strong>2. arXiv / Crossref queried</strong>
                   <span class="step-detail">Waiting…</span>
                 </div>
               </li>
               <li class="stepper-item" data-step="evaluate" data-state="waiting">
-                <span class="step-icon" aria-hidden="true">○</span>
+                <span class="step-icon" aria-hidden="true"></span>
                 <div class="step-body">
                   <strong>3. Evidence evaluated</strong>
                   <span class="step-detail">Waiting…</span>
                 </div>
               </li>
               <li class="stepper-item" data-step="refine" data-state="waiting">
-                <span class="step-icon" aria-hidden="true">○</span>
+                <span class="step-icon" aria-hidden="true"></span>
                 <div class="step-body">
                   <strong>4. Optional refinement performed</strong>
                   <span class="step-detail">Waiting…</span>
                 </div>
               </li>
               <li class="stepper-item" data-step="analyse" data-state="waiting">
-                <span class="step-icon" aria-hidden="true">○</span>
+                <span class="step-icon" aria-hidden="true"></span>
                 <div class="step-body">
                   <strong>5. Themes analysed</strong>
                   <span class="step-detail">Waiting…</span>
                 </div>
               </li>
               <li class="stepper-item" data-step="write" data-state="waiting">
-                <span class="step-icon" aria-hidden="true">○</span>
+                <span class="step-icon" aria-hidden="true"></span>
                 <div class="step-body">
                   <strong>6. Brief drafted &amp; audited</strong>
                   <span class="step-detail">Waiting…</span>
                 </div>
               </li>
               <li class="stepper-item" data-step="verify" data-state="waiting">
-                <span class="step-icon" aria-hidden="true">○</span>
+                <span class="step-icon" aria-hidden="true"></span>
                 <div class="step-body">
                   <strong>7. DOI metadata checked</strong>
                   <span class="step-detail">Waiting…</span>
@@ -191,42 +206,42 @@
         </div>
 
         <aside class="workspace-aside" aria-label="Workflow guide">
-          <div class="card">
-            <h2>How it works</h2>
+          <div class="card aside-card">
+            <h2>Bounded agent workflow</h2>
             <ol class="how-list">
               <li>
                 <span class="how-num" aria-hidden="true">1</span>
                 <div>
                   <strong>Plan &amp; retrieve</strong>
-                  <p>Selects queries and queries arXiv and Crossref (max 1 bounded refinement).</p>
+                  <p>Queries arXiv and Crossref with at most one refinement round.</p>
                 </div>
               </li>
               <li>
                 <span class="how-num" aria-hidden="true">2</span>
                 <div>
                   <strong>Inspect evidence</strong>
-                  <p>Tracks abstract availability, preprints, and stable citation IDs.</p>
+                  <p>Assigns stable IDs and flags missing abstracts or preprints.</p>
                 </div>
               </li>
               <li>
                 <span class="how-num" aria-hidden="true">3</span>
                 <div>
                   <strong>Synthesize &amp; audit</strong>
-                  <p>Drafts a cautious brief and checks every <code>[ID]</code> citation.</p>
+                  <p>Drafts a brief and verifies every inline <code>[ID]</code> citation.</p>
                 </div>
               </li>
               <li>
                 <span class="how-num" aria-hidden="true">4</span>
                 <div>
                   <strong>Verify DOIs</strong>
-                  <p>Checks Crossref records and flags any title mismatches.</p>
+                  <p>Checks Crossref records and computes title similarity.</p>
                 </div>
               </li>
             </ol>
 
             <div class="notice notice-warning" role="note">
               <strong>Research integrity reminder</strong>
-              <p>A quick API search is not a systematic review. Validate claims and read original papers before citing.</p>
+              <p>Abstract-only synthesis is exploratory. Validate claims against original papers before citing.</p>
             </div>
           </div>
         </aside>
@@ -234,7 +249,11 @@
 
       <!-- EMPTY STATE BEFORE FIRST RUN -->
       <div id="emptyResultsState" class="card empty-state">
-        <p>No research run yet. Enter a topic above to retrieve papers and create your first brief.</p>
+        <div class="empty-icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+        </div>
+        <h2>Ready for your first search</h2>
+        <p>Enter a research topic above or pick an example chip to retrieve papers and generate a referenced brief.</p>
       </div>
 
       <!-- SCREEN C-G: RESULTS PANEL -->
@@ -244,15 +263,28 @@
             <div class="results-meta-row">
               <span id="resultStatusBadge" class="badge badge-success">Completed</span>
               <span id="resultTimestamp" class="meta-text"></span>
-              <span id="resultModelBadge" class="meta-text"></span>
+              <span id="resultModelBadge" class="meta-pill"></span>
             </div>
             <h2 id="resultTopicHeading" class="result-topic-title">Research overview</h2>
           </div>
 
           <div class="export-bar" role="group" aria-label="Export actions">
-            <button type="button" id="exportMdBtn" class="btn-secondary" disabled>Download Markdown brief</button>
-            <button type="button" id="exportCsvBtn" class="btn-secondary" disabled>Download sources CSV</button>
-            <button type="button" id="copySummaryBtn" class="btn-secondary" disabled>Copy brief</button>
+            <button type="button" id="exportMdBtn" class="btn-secondary" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+              <span>Markdown</span>
+            </button>
+            <button type="button" id="exportCsvBtn" class="btn-secondary" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+              <span>CSV</span>
+            </button>
+            <button type="button" id="exportBibBtn" class="btn-secondary" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+              <span>BibTeX</span>
+            </button>
+            <button type="button" id="copySummaryBtn" class="btn-secondary" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+              <span>Copy brief</span>
+            </button>
           </div>
         </div>
 
@@ -282,7 +314,7 @@
         </div>
 
         <div class="notice notice-warning caution-banner" role="note">
-          <strong>Exploratory result:</strong> search coverage is limited to the selected sources and returned metadata. Validate findings against the original papers.
+          <strong>Exploratory result:</strong> search coverage is limited to the selected sources and returned metadata. Click any citation like <code>[1]</code> to inspect the source record in place.
         </div>
 
         <!-- ACCESSIBLE TABLIST -->
@@ -311,8 +343,12 @@
               <div class="side-column">
                 <div class="subpanel">
                   <h3>Exploratory keyword signals</h3>
-                  <p class="field-hint">Counts of keyword occurrences in retrieved abstracts (not semantic clustering).</p>
+                  <p class="field-hint">Keyword occurrences across retrieved abstracts (not semantic clustering).</p>
                   <div id="themeSignalsChart" class="signals-chart"></div>
+                </div>
+                <div class="subpanel">
+                  <h3>Publication year timeline</h3>
+                  <div id="yearTimelineChart" class="signals-chart"></div>
                 </div>
                 <div class="subpanel">
                   <h3>Evidence limitations</h3>
@@ -322,29 +358,21 @@
             </div>
           </div>
 
-          <!-- TAB 2: PAPERS -->
+          <!-- TAB 2: PAPERS (5-COLUMN BREATHABLE LAYOUT + SEGMENTED FILTERS) -->
           <div role="tabpanel" id="panel-papers" aria-labelledby="tab-papers" hidden>
             <div class="panel-inner">
-              <div class="table-controls">
-                <div class="filter-group">
-                  <label for="paperSearchInput" class="sr-label">Filter papers</label>
-                  <input type="search" id="paperSearchInput" placeholder="Search title or author…">
+              <div class="papers-toolbar">
+                <div class="filter-pills" role="group" aria-label="Filter papers by source or abstract">
+                  <button type="button" class="filter-pill" data-paper-filter="all" aria-pressed="true">All</button>
+                  <button type="button" class="filter-pill" data-paper-filter="arxiv" aria-pressed="false">arXiv</button>
+                  <button type="button" class="filter-pill" data-paper-filter="crossref" aria-pressed="false">Crossref</button>
+                  <button type="button" class="filter-pill" data-paper-filter="abstract" aria-pressed="false">Has abstract</button>
                 </div>
-                <div class="filter-group">
-                  <label for="paperSourceFilter" class="sr-label">Source</label>
-                  <select id="paperSourceFilter">
-                    <option value="all">All sources</option>
-                    <option value="arXiv">arXiv (preprints)</option>
-                    <option value="Crossref">Crossref</option>
-                  </select>
-                </div>
-                <div class="filter-group">
-                  <label for="paperAbstractFilter" class="sr-label">Abstract</label>
-                  <select id="paperAbstractFilter">
-                    <option value="all">All records</option>
-                    <option value="yes">Abstract available</option>
-                    <option value="no">Abstract missing</option>
-                  </select>
+
+                <div class="papers-search-wrap">
+                  <label for="paperSearchInput" class="visually-hidden">Search title or author</label>
+                  <input type="search" id="paperSearchInput" placeholder="Filter by title or author…">
+                  <span id="papersMatchCount" class="meta-text"></span>
                 </div>
               </div>
 
@@ -355,12 +383,10 @@
                   <thead>
                     <tr>
                       <th scope="col" data-type="number"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="0">ID</button></th>
-                      <th scope="col" data-type="text"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="1">Title &amp; abstract</button></th>
+                      <th scope="col" data-type="text"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="1">Paper</button></th>
                       <th scope="col" data-type="number"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="2">Year</button></th>
                       <th scope="col" data-type="text"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="3">Source</button></th>
-                      <th scope="col">Authors</th>
-                      <th scope="col">Abstract</th>
-                      <th scope="col">Open source</th>
+                      <th scope="col">Actions</th>
                     </tr>
                   </thead>
                   <tbody id="papersTableBody"></tbody>
@@ -434,7 +460,7 @@
       <div class="page-intro">
         <p class="eyebrow">SESSION HISTORY</p>
         <h1>Research runs</h1>
-        <p class="subtitle">Revisit completed runs from this workspace session, inspect their papers, or export reports.</p>
+        <p class="subtitle">Revisit completed runs from this workspace session, inspect their evidence, or remove old runs.</p>
       </div>
       <div class="card">
         <div id="runsHistoryContainer"></div>
@@ -446,7 +472,7 @@
       <div class="page-intro">
         <p class="eyebrow">ARCHITECTURE &amp; INTEGRITY</p>
         <h1>Methodology &amp; server setup</h1>
-        <p class="subtitle">How ResearchPilot retrieves metadata, bounds agent decisions, and handles credentials securely.</p>
+        <p class="subtitle">How ResearchPilot retrieves metadata, bounds agent decisions, and keeps API credentials secure.</p>
       </div>
 
       <div class="methodology-grid">
@@ -463,20 +489,51 @@
 
         <article class="card">
           <h2>Configuring Groq on the server</h2>
-          <p class="field-hint">Never enter API keys in the browser. Set <code>GROQ_API_KEY</code> in your terminal before starting the server, or run in API-only mode without a key.</p>
+          <p class="field-hint">Never enter API keys in the browser. Put <code>GROQ_API_KEY</code> in your local <code>.env</code> file or set it in your terminal before starting the server.</p>
+          <h3>Local .env file (recommended)</h3>
+          <pre class="code-block">GROQ_API_KEY=your_key_here</pre>
           <h3>macOS (Terminal)</h3>
           <pre class="code-block">export GROQ_API_KEY="your_key_here"
 python3 app.py</pre>
           <h3>Windows (PowerShell)</h3>
           <pre class="code-block">$env:GROQ_API_KEY="your_key_here"
 py app.py</pre>
-          <h3>Windows (Command Prompt)</h3>
-          <pre class="code-block">set GROQ_API_KEY=your_key_here
-py app.py</pre>
         </article>
       </div>
     </section>
   </main>
+
+  <!-- NATIVE SLIDE-OVER PAPER INSPECTOR DIALOG -->
+  <dialog id="paperInspector" class="inspector-dialog" closedby="any" aria-labelledby="inspectorTitle">
+    <div class="inspector-shell">
+      <div class="inspector-header">
+        <div class="inspector-badges" id="inspectorBadges"></div>
+        <button type="button" id="inspectorCloseBtn" class="icon-btn" aria-label="Close paper inspector">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="inspector-body">
+        <h1 id="inspectorTitle" class="inspector-title">Paper title</h1>
+        <p id="inspectorAuthors" class="inspector-authors"></p>
+
+        <div id="inspectorDoiBox" class="inspector-doi-box"></div>
+
+        <section class="inspector-section">
+          <h2>Abstract</h2>
+          <p id="inspectorAbstract" class="inspector-abstract"></p>
+        </section>
+      </div>
+
+      <div class="inspector-footer">
+        <div class="inspector-nav">
+          <button type="button" id="inspectorPrevBtn" class="btn-secondary">← Previous</button>
+          <button type="button" id="inspectorNextBtn" class="btn-secondary">Next →</button>
+        </div>
+        <div class="inspector-links" id="inspectorActions"></div>
+      </div>
+    </div>
+  </dialog>
 
   <script type="module" src="/app.js"></script>
 </body>
