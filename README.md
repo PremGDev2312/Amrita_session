@@ -13,7 +13,7 @@ A source-grounded scholarly discovery and synthesis web application built from t
 
 ## Running the Web Application
 
-> **Security note:** Never paste your Groq API key into the browser. Set `GROQ_API_KEY` in your terminal before starting the server, or run in **API-only mode** without a key.
+> **Security note:** Never paste your Groq API key into the browser. Put `GROQ_API_KEY=...` inside a local `.env` file (gitignored) or set it in your terminal before starting the server, or run in **API-only mode** without a key.
 
 ### macOS (Terminal)
 ```bash

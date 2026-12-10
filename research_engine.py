@@ -7,6 +7,7 @@ from difflib import SequenceMatcher
 import html
 import json
 import os
+from pathlib import Path
 import re
 import time
 from typing import Any, Callable
@@ -140,18 +141,43 @@ def deduplicate_papers(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(unique.values())
 
 
+def _read_dotenv_vars() -> dict[str, str]:
+    """Read key=value pairs from .env beside this module without external dependencies."""
+    env_path = Path(__file__).resolve().parent / ".env"
+    values: dict[str, str] = {}
+    if not env_path.is_file():
+        return values
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip().strip('"').strip("'")
+        if key:
+            values[key] = val
+    return values
+
+
+def _get_config_value(name: str, default: str = "") -> str:
+    env_val = os.environ.get(name, "").strip()
+    if env_val:
+        return env_val
+    return _read_dotenv_vars().get(name, default).strip()
+
+
 def get_llm_status() -> dict[str, Any]:
     """Return non-secret server LLM configuration status."""
-    configured = bool(os.environ.get("GROQ_API_KEY", "").strip())
+    configured = bool(_get_config_value("GROQ_API_KEY"))
     return {
         "llm_configured": configured,
-        "model_id": os.environ.get("GROQ_MODEL_ID", DEFAULT_MODEL_ID).strip() or DEFAULT_MODEL_ID,
+        "model_id": _get_config_value("GROQ_MODEL_ID", DEFAULT_MODEL_ID) or DEFAULT_MODEL_ID,
     }
 
 
 def _create_groq_client() -> tuple[OpenAI | None, str]:
-    api_key = os.environ.get("GROQ_API_KEY", "").strip()
-    model_id = os.environ.get("GROQ_MODEL_ID", DEFAULT_MODEL_ID).strip() or DEFAULT_MODEL_ID
+    api_key = _get_config_value("GROQ_API_KEY")
+    model_id = _get_config_value("GROQ_MODEL_ID", DEFAULT_MODEL_ID) or DEFAULT_MODEL_ID
     if not api_key:
         return None, model_id
 
