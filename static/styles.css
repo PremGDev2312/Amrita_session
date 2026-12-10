@@ -38,6 +38,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html {
   color-scheme: light;
 }
@@ -884,11 +888,7 @@ input[type="search"] {
 }
 
 .panels-container {
-  display: grid;
-}
-
-.panels-container > [role="tabpanel"] {
-  grid-area: 1 / 1;
+  display: block;
 }
 
 .panel-inner {

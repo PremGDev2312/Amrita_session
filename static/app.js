@@ -198,13 +198,12 @@ function selectTab(targetName, shouldFocusTab = false) {
 
   els.tabPanels.forEach((panel) => {
     const match = panel.id === `panel-${targetName}`;
+    panel.hidden = !match;
     if (match) {
-      panel.removeAttribute("hidden");
       if (!panel.querySelector("a, button, input, select, summary")) {
         panel.tabIndex = 0;
       }
     } else {
-      panel.setAttribute("hidden", "until-found");
       panel.removeAttribute("tabindex");
     }
   });
