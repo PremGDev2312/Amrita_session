@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Workspace | ResearchPilot — AI Research Assistant</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">+</span>
+        <span class="brand-name">ResearchPilot</span>
+      </div>
+
+      <nav aria-label="Primary" class="primary-nav">
+        <button type="button" class="nav-link" data-view="workspace" aria-current="page">Workspace</button>
+        <button type="button" class="nav-link" data-view="runs">Research runs <span class="nav-count" id="runsCountBadge" hidden>0</span></button>
+        <button type="button" class="nav-link" data-view="methodology">Methodology</button>
+      </nav>
+
+      <div class="server-pill" id="serverStatusPill" role="status">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="serverStatusText">Checking server…</span>
+      </div>
+    </div>
+  </header>
+
+  <div id="liveAnnouncer" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <main id="main-content" tabindex="-1" class="page-shell">
+    <!-- VIEW 1: WORKSPACE -->
+    <section id="view-workspace" data-view-panel="workspace">
+      <div class="page-intro">
+        <p class="eyebrow">AI RESEARCH WORKSPACE</p>
+        <h1>Explore a research topic</h1>
+        <p class="subtitle">Find scholarly records from public APIs, inspect abstract coverage, generate a referenced brief, and verify DOIs with Crossref.</p>
+      </div>
+
+      <div class="workspace-grid">
+        <div class="workspace-primary">
+          <form id="researchForm" class="card form-card" novalidate>
+            <div class="field-group">
+              <label for="topicInput" class="field-label">Research topic</label>
+              <p id="topicHint" class="field-hint">Use a focused topic or include an application area.</p>
+              <textarea
+                id="topicInput"
+                name="topic"
+                rows="3"
+                placeholder="e.g., Explainable AI for early disease detection"
+                aria-describedby="topicHint topicError"
+                required
+              >Generative AI in higher education</textarea>
+              <p id="topicError" class="field-error" role="alert" hidden>Enter a research topic to continue.</p>
+            </div>
+
+            <div class="example-row" aria-label="Example research topics">
+              <span class="example-label">Examples:</span>
+              <button type="button" class="chip" data-example="Generative AI in higher education">Generative AI in higher education</button>
+              <button type="button" class="chip" data-example="Explainable AI for medical diagnosis">Explainable AI in medical diagnosis</button>
+              <button type="button" class="chip" data-example="Machine learning for crop disease detection">Crop disease detection</button>
+              <button type="button" class="chip" data-example="Cybersecurity threat detection using machine learning">Cybersecurity with ML</button>
+            </div>
+
+            <div class="disclosure-block">
+              <button
+                type="button"
+                id="settingsToggle"
+                class="disclosure-trigger"
+                aria-expanded="false"
+                aria-controls="settingsPanel"
+              >
+                <span class="disclosure-chevron" aria-hidden="true">▸</span>
+                <span>Run settings</span>
+                <span class="disclosure-summary" id="settingsSummaryText">arXiv + Crossref · 4 per source · AI enabled</span>
+              </button>
+
+              <div id="settingsPanel" class="disclosure-panel" hidden>
+                <fieldset class="settings-fieldset">
+                  <legend class="settings-legend">Public scholarly sources (metadata &amp; available abstracts, not guaranteed full text)</legend>
+                  <div class="source-cards">
+                    <label class="source-card" for="srcArxiv">
+                      <input type="checkbox" id="srcArxiv" name="sources" value="arxiv" checked>
+                      <span>
+                        <strong>arXiv</strong>
+                        <small>Open-access preprints &amp; abstracts (not peer-reviewed by default).</small>
+                      </span>
+                    </label>
+                    <label class="source-card" for="srcCrossref">
+                      <input type="checkbox" id="srcCrossref" name="sources" value="crossref" checked>
+                      <span>
+                        <strong>Crossref</strong>
+                        <small>Publisher metadata &amp; DOI records (abstracts depend on publisher deposits).</small>
+                      </span>
+                    </label>
+                  </div>
+                </fieldset>
+
+                <div class="settings-row">
+                  <div class="setting-control">
+                    <label for="perSourceSelect" class="setting-label">Records per source</label>
+                    <select id="perSourceSelect" name="per_source">
+                      <option value="3">3 (fastest)</option>
+                      <option value="4" selected>4 (recommended demo)</option>
+                      <option value="6">6 (broader scan)</option>
+                      <option value="8">8 (max cap)</option>
+                    </select>
+                  </div>
+
+                  <div class="setting-control">
+                    <label class="toggle-control" for="enableAiCheckbox">
+                      <input type="checkbox" id="enableAiCheckbox" checked>
+                      <span>
+                        <strong>Enable AI synthesis (Groq)</strong>
+                        <small id="aiModeNote">Uses server-configured key; never enter secrets in browser.</small>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="cta-row">
+              <button type="submit" id="runSubmitBtn" class="btn-primary">Generate research brief</button>
+              <span class="trust-note">Uses public metadata and available abstracts. Results are exploratory, not exhaustive.</span>
+            </div>
+          </form>
+
+          <!-- SCREEN B: LIVE RUN PROGRESS -->
+          <section id="progressCard" class="card progress-card" aria-labelledby="progressHeading" hidden>
+            <div class="progress-header">
+              <h2 id="progressHeading">Building your research brief</h2>
+              <span class="badge badge-info" id="progressStatusBadge">Running</span>
+            </div>
+            <p class="progress-subtitle" id="progressSummaryLine">Connecting to backend…</p>
+            <ol class="stepper" id="progressStepper">
+              <li class="stepper-item" data-step="plan" data-state="waiting">
+                <span class="step-icon" aria-hidden="true">○</span>
+                <div class="step-body">
+                  <strong>1. Search plan created</strong>
+                  <span class="step-detail">Waiting…</span>
+                </div>
+              </li>
+              <li class="stepper-item" data-step="retrieve" data-state="waiting">
+                <span class="step-icon" aria-hidden="true">○</span>
+                <div class="step-body">
+                  <strong>2. arXiv / Crossref queried</strong>
+                  <span class="step-detail">Waiting…</span>
+                </div>
+              </li>
+              <li class="stepper-item" data-step="evaluate" data-state="waiting">
+                <span class="step-icon" aria-hidden="true">○</span>
+                <div class="step-body">
+                  <strong>3. Evidence evaluated</strong>
+                  <span class="step-detail">Waiting…</span>
+                </div>
+              </li>
+              <li class="stepper-item" data-step="refine" data-state="waiting">
+                <span class="step-icon" aria-hidden="true">○</span>
+                <div class="step-body">
+                  <strong>4. Optional refinement performed</strong>
+                  <span class="step-detail">Waiting…</span>
+                </div>
+              </li>
+              <li class="stepper-item" data-step="analyse" data-state="waiting">
+                <span class="step-icon" aria-hidden="true">○</span>
+                <div class="step-body">
+                  <strong>5. Themes analysed</strong>
+                  <span class="step-detail">Waiting…</span>
+                </div>
+              </li>
+              <li class="stepper-item" data-step="write" data-state="waiting">
+                <span class="step-icon" aria-hidden="true">○</span>
+                <div class="step-body">
+                  <strong>6. Brief drafted &amp; audited</strong>
+                  <span class="step-detail">Waiting…</span>
+                </div>
+              </li>
+              <li class="stepper-item" data-step="verify" data-state="waiting">
+                <span class="step-icon" aria-hidden="true">○</span>
+                <div class="step-body">
+                  <strong>7. DOI metadata checked</strong>
+                  <span class="step-detail">Waiting…</span>
+                </div>
+              </li>
+            </ol>
+          </section>
+        </div>
+
+        <aside class="workspace-aside" aria-label="Workflow guide">
+          <div class="card">
+            <h2>How it works</h2>
+            <ol class="how-list">
+              <li>
+                <span class="how-num" aria-hidden="true">1</span>
+                <div>
+                  <strong>Plan &amp; retrieve</strong>
+                  <p>Selects queries and queries arXiv and Crossref (max 1 bounded refinement).</p>
+                </div>
+              </li>
+              <li>
+                <span class="how-num" aria-hidden="true">2</span>
+                <div>
+                  <strong>Inspect evidence</strong>
+                  <p>Tracks abstract availability, preprints, and stable citation IDs.</p>
+                </div>
+              </li>
+              <li>
+                <span class="how-num" aria-hidden="true">3</span>
+                <div>
+                  <strong>Synthesize &amp; audit</strong>
+                  <p>Drafts a cautious brief and checks every <code>[ID]</code> citation.</p>
+                </div>
+              </li>
+              <li>
+                <span class="how-num" aria-hidden="true">4</span>
+                <div>
+                  <strong>Verify DOIs</strong>
+                  <p>Checks Crossref records and flags any title mismatches.</p>
+                </div>
+              </li>
+            </ol>
+
+            <div class="notice notice-warning" role="note">
+              <strong>Research integrity reminder</strong>
+              <p>A quick API search is not a systematic review. Validate claims and read original papers before citing.</p>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- EMPTY STATE BEFORE FIRST RUN -->
+      <div id="emptyResultsState" class="card empty-state">
+        <p>No research run yet. Enter a topic above to retrieve papers and create your first brief.</p>
+      </div>
+
+      <!-- SCREEN C-G: RESULTS PANEL -->
+      <section id="resultsSection" class="card results-card" aria-labelledby="resultTopicHeading" hidden>
+        <div class="results-top">
+          <div>
+            <div class="results-meta-row">
+              <span id="resultStatusBadge" class="badge badge-success">Completed</span>
+              <span id="resultTimestamp" class="meta-text"></span>
+              <span id="resultModelBadge" class="meta-text"></span>
+            </div>
+            <h2 id="resultTopicHeading" class="result-topic-title">Research overview</h2>
+          </div>
+
+          <div class="export-bar" role="group" aria-label="Export actions">
+            <button type="button" id="exportMdBtn" class="btn-secondary" disabled>Download Markdown brief</button>
+            <button type="button" id="exportCsvBtn" class="btn-secondary" disabled>Download sources CSV</button>
+            <button type="button" id="copySummaryBtn" class="btn-secondary" disabled>Copy brief</button>
+          </div>
+        </div>
+
+        <div id="runWarningsContainer" class="warnings-stack" hidden></div>
+
+        <div class="metrics-grid" aria-label="Run summary metrics">
+          <div class="metric-card">
+            <strong id="metricRecords">0</strong>
+            <span class="metric-label">Records retrieved</span>
+            <small>Unique deduplicated papers</small>
+          </div>
+          <div class="metric-card">
+            <strong id="metricAbstracts">0</strong>
+            <span class="metric-label">Abstracts available</span>
+            <small>Usable text supplied by source</small>
+          </div>
+          <div class="metric-card">
+            <strong id="metricSources">0</strong>
+            <span class="metric-label">Sources queried</span>
+            <small id="metricSourcesNames">arXiv, Crossref</small>
+          </div>
+          <div class="metric-card">
+            <strong id="metricDois">0</strong>
+            <span class="metric-label">DOI records checked</span>
+            <small id="metricRoundsNote">Crossref metadata check</small>
+          </div>
+        </div>
+
+        <div class="notice notice-warning caution-banner" role="note">
+          <strong>Exploratory result:</strong> search coverage is limited to the selected sources and returned metadata. Validate findings against the original papers.
+        </div>
+
+        <!-- ACCESSIBLE TABLIST -->
+        <div class="tabs-scroller">
+          <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Research run results">
+            <button type="button" role="tab" id="tab-overview" aria-selected="true" focusgroupstart data-tab-target="overview">Overview</button>
+            <button type="button" role="tab" id="tab-papers" aria-selected="false" tabindex="-1" data-tab-target="papers">Papers</button>
+            <button type="button" role="tab" id="tab-synthesis" aria-selected="false" tabindex="-1" data-tab-target="synthesis">Synthesis</button>
+            <button type="button" role="tab" id="tab-questions" aria-selected="false" tabindex="-1" data-tab-target="questions">Research questions</button>
+            <button type="button" role="tab" id="tab-dois" aria-selected="false" tabindex="-1" data-tab-target="dois">DOI checks</button>
+            <button type="button" role="tab" id="tab-trace" aria-selected="false" tabindex="-1" data-tab-target="trace">Agent trace</button>
+          </div>
+        </div>
+
+        <div class="panels-container">
+          <!-- TAB 1: OVERVIEW -->
+          <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" tabindex="0">
+            <div class="panel-inner overview-grid">
+              <div class="brief-column">
+                <div class="section-header-inline">
+                  <h3>Research brief</h3>
+                  <span id="criticStatusChip" class="badge badge-info"></span>
+                </div>
+                <div id="renderedBrief" class="prose-brief"></div>
+              </div>
+              <div class="side-column">
+                <div class="subpanel">
+                  <h3>Exploratory keyword signals</h3>
+                  <p class="field-hint">Counts of keyword occurrences in retrieved abstracts (not semantic clustering).</p>
+                  <div id="themeSignalsChart" class="signals-chart"></div>
+                </div>
+                <div class="subpanel">
+                  <h3>Evidence limitations</h3>
+                  <ul id="limitationsList" class="plain-list"></ul>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2: PAPERS -->
+          <div role="tabpanel" id="panel-papers" aria-labelledby="tab-papers" hidden="until-found">
+            <div class="panel-inner">
+              <div class="table-controls">
+                <div class="filter-group">
+                  <label for="paperSearchInput" class="sr-label">Filter papers</label>
+                  <input type="search" id="paperSearchInput" placeholder="Search title or author…">
+                </div>
+                <div class="filter-group">
+                  <label for="paperSourceFilter" class="sr-label">Source</label>
+                  <select id="paperSourceFilter">
+                    <option value="all">All sources</option>
+                    <option value="arXiv">arXiv (preprints)</option>
+                    <option value="Crossref">Crossref</option>
+                  </select>
+                </div>
+                <div class="filter-group">
+                  <label for="paperAbstractFilter" class="sr-label">Abstract</label>
+                  <select id="paperAbstractFilter">
+                    <option value="all">All records</option>
+                    <option value="yes">Abstract available</option>
+                    <option value="no">Abstract missing</option>
+                  </select>
+                </div>
+              </div>
+
+              <div id="papersTableStatus" class="visually-hidden" role="status"></div>
+              <div tabindex="0" role="region" aria-labelledby="papersTableCaption" class="table-wrapper">
+                <table id="papersTable" class="data-table papers-table">
+                  <caption id="papersTableCaption" class="visually-hidden">Retrieved scholarly papers with stable evidence IDs</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col" data-type="number"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="0">ID</button></th>
+                      <th scope="col" data-type="text"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="1">Title &amp; abstract</button></th>
+                      <th scope="col" data-type="number"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="2">Year</button></th>
+                      <th scope="col" data-type="text"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="3">Source</button></th>
+                      <th scope="col">Authors</th>
+                      <th scope="col">Abstract</th>
+                      <th scope="col">Open source</th>
+                    </tr>
+                  </thead>
+                  <tbody id="papersTableBody"></tbody>
+                </table>
+              </div>
+              <p id="papersEmptyFilterMsg" class="field-hint" hidden>No papers match the current filter.</p>
+            </div>
+          </div>
+
+          <!-- TAB 3: SYNTHESIS -->
+          <div role="tabpanel" id="panel-synthesis" aria-labelledby="tab-synthesis" hidden="until-found">
+            <div class="panel-inner synthesis-layout">
+              <div class="legend-bar" aria-label="Evidence distinction legend">
+                <span class="legend-item"><span class="swatch swatch-evidence" aria-hidden="true"></span> Evidence from abstracts</span>
+                <span class="legend-item"><span class="swatch swatch-interp" aria-hidden="true"></span> Model synthesis</span>
+                <span class="legend-item"><span class="swatch swatch-question" aria-hidden="true"></span> Hypotheses for investigation</span>
+              </div>
+              <div id="synthesisContent"></div>
+            </div>
+          </div>
+
+          <!-- TAB 4: RESEARCH QUESTIONS -->
+          <div role="tabpanel" id="panel-questions" aria-labelledby="tab-questions" hidden="until-found">
+            <div class="panel-inner">
+              <div class="notice notice-info" role="note">
+                <strong>Important caveat:</strong> The questions below are <strong>hypotheses for human investigation</strong>, not proven research gaps. Verify against full papers.
+              </div>
+              <div id="questionsContent" class="questions-grid"></div>
+            </div>
+          </div>
+
+          <!-- TAB 5: DOI CHECKS -->
+          <div role="tabpanel" id="panel-dois" aria-labelledby="tab-dois" hidden="until-found">
+            <div class="panel-inner">
+              <div class="notice notice-info" role="note">
+                A Crossref match confirms a metadata record and checks title similarity; it does <strong>not</strong> confirm scientific validity or paper quality.
+              </div>
+              <div id="doisTableStatus" class="visually-hidden" role="status"></div>
+              <div tabindex="0" role="region" aria-labelledby="doisTableCaption" class="table-wrapper">
+                <table id="doisTable" class="data-table dois-table">
+                  <caption id="doisTableCaption" class="visually-hidden">Crossref DOI metadata verification and title similarity checks</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col" data-type="number"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="0">ID</button></th>
+                      <th scope="col" data-type="text"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="1">Retrieved title</button></th>
+                      <th scope="col">DOI</th>
+                      <th scope="col" data-type="text"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="3">Verification</button></th>
+                      <th scope="col" data-type="number"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="4">Similarity</button></th>
+                      <th scope="col">Crossref title</th>
+                    </tr>
+                  </thead>
+                  <tbody id="doisTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 6: AGENT TRACE -->
+          <div role="tabpanel" id="panel-trace" aria-labelledby="tab-trace" hidden="until-found">
+            <div class="panel-inner">
+              <p class="field-hint">Sanitized chronological execution log. Credentials and server environment variables are never exposed.</p>
+              <div id="traceList" class="trace-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- VIEW 2: RESEARCH RUNS HISTORY -->
+    <section id="view-runs" data-view-panel="runs" hidden>
+      <div class="page-intro">
+        <p class="eyebrow">SESSION HISTORY</p>
+        <h1>Research runs</h1>
+        <p class="subtitle">Revisit completed runs from this workspace session, inspect their papers, or export reports.</p>
+      </div>
+      <div class="card">
+        <div id="runsHistoryContainer"></div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: METHODOLOGY -->
+    <section id="view-methodology" data-view-panel="methodology" hidden>
+      <div class="page-intro">
+        <p class="eyebrow">ARCHITECTURE &amp; INTEGRITY</p>
+        <h1>Methodology &amp; server setup</h1>
+        <p class="subtitle">How ResearchPilot retrieves metadata, bounds agent decisions, and handles credentials securely.</p>
+      </div>
+
+      <div class="methodology-grid">
+        <article class="card">
+          <h2>Bounded agent architecture</h2>
+          <ul class="plain-list">
+            <li><strong>Planner &amp; allowlist:</strong> Proposes a focused search query and selects only from approved public tools (<code>arXiv</code>, <code>Crossref</code>).</li>
+            <li><strong>Evaluator &amp; 1-round limit:</strong> Checks record count and usable abstracts, running at most one refinement search (max 2 rounds total) with polite arXiv pacing.</li>
+            <li><strong>Evidence pack &amp; Analyst:</strong> Caps abstracts and treats all retrieved text as untrusted data, never executable instructions.</li>
+            <li><strong>Writer &amp; Grounding Critic:</strong> Audits every inline <code>[ID]</code> citation against the retrieved evidence and triggers a single revision if an ID is invalid.</li>
+            <li><strong>Crossref DOI Verifier:</strong> Checks supplied DOIs and computes normalized title similarity to warn on mismatches.</li>
+          </ul>
+        </article>
+
+        <article class="card">
+          <h2>Configuring Groq on the server</h2>
+          <p class="field-hint">Never enter API keys in the browser. Set <code>GROQ_API_KEY</code> in your terminal before starting the server, or run in API-only mode without a key.</p>
+          <h3>macOS (Terminal)</h3>
+          <pre class="code-block">export GROQ_API_KEY="your_key_here"
+python3 app.py</pre>
+          <h3>Windows (PowerShell)</h3>
+          <pre class="code-block">$env:GROQ_API_KEY="your_key_here"
+py app.py</pre>
+          <h3>Windows (Command Prompt)</h3>
+          <pre class="code-block">set GROQ_API_KEY=your_key_here
+py app.py</pre>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,293 @@
+"""Local web server for ResearchPilot — AI Research Assistant."""
+
+from __future__ import annotations
+
+import csv
+from http import HTTPStatus
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import io
+import json
+import mimetypes
+import os
+from pathlib import Path
+import queue
+import re
+import threading
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from research_engine import execute_research_run, get_llm_status
+
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+RUNS_DIR = BASE_DIR / "runs"
+RUNS_DIR.mkdir(exist_ok=True)
+
+_RUNS_LOCK = threading.Lock()
+_RUNS: dict[str, dict[str, Any]] = {}
+
+
+def _load_existing_runs() -> None:
+    for path in sorted(RUNS_DIR.glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("run_id"):
+                _RUNS[data["run_id"]] = data
+        except Exception:
+            continue
+
+
+def _save_run(run: dict[str, Any]) -> None:
+    run_id = run["run_id"]
+    with _RUNS_LOCK:
+        _RUNS[run_id] = run
+        (RUNS_DIR / f"{run_id}.json").write_text(
+            json.dumps(run, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+
+def _list_runs_summary() -> list[dict[str, Any]]:
+    with _RUNS_LOCK:
+        items = list(_RUNS.values())
+    items.sort(key=lambda r: r.get("created_at", ""), reverse=True)
+    return [
+        {
+            "run_id": r["run_id"],
+            "topic": r["topic"],
+            "created_at": r["created_at"],
+            "status": r["status"],
+            "ai_enabled": r["ai_enabled"],
+            "metrics": r["metrics"],
+            "sources_queried": r["sources_queried"],
+        }
+        for r in items
+    ]
+
+
+def _get_run(run_id: str) -> dict[str, Any] | None:
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{4,32}", run_id):
+        return None
+    with _RUNS_LOCK:
+        return _RUNS.get(run_id)
+
+
+def _format_csv(run: dict[str, Any]) -> bytes:
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([
+        "Evidence ID",
+        "Title",
+        "Year",
+        "Authors",
+        "Source",
+        "Preprint",
+        "DOI",
+        "Abstract available",
+        "URL",
+        "Open PDF",
+    ])
+    for p in run.get("papers", []):
+        writer.writerow([
+            p.get("id", ""),
+            p.get("title", ""),
+            p.get("year", ""),
+            "; ".join(p.get("authors", [])),
+            p.get("source", ""),
+            "Yes" if p.get("is_preprint") else "No",
+            p.get("doi") or "",
+            "Yes" if p.get("abstract_available") else "No",
+            p.get("url", ""),
+            p.get("open_pdf") or "",
+        ])
+    return buf.getvalue().encode("utf-8")
+
+
+class ResearchPilotHandler(SimpleHTTPRequestHandler):
+    """Serve static assets and JSON/SSE API endpoints."""
+
+    def log_message(self, format: str, *args: Any) -> None:
+        # Keep console output clean and readable during live workshops.
+        pass
+
+    def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_download(self, data: bytes, content_type: str, filename: str) -> None:
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path == "/api/health":
+            self._send_json({"ok": True, **get_llm_status()})
+            return
+
+        if path == "/api/runs":
+            self._send_json({"runs": _list_runs_summary()})
+            return
+
+        if path == "/api/runs/stream":
+            self._handle_sse_run(parsed.query)
+            return
+
+        m_export = re.fullmatch(r"/api/runs/([a-zA-Z0-9_-]+)/export/(markdown|csv)", path)
+        if m_export:
+            run_id, fmt = m_export.groups()
+            run = _get_run(run_id)
+            if not run:
+                self._send_json({"error": "Run not found."}, HTTPStatus.NOT_FOUND)
+                return
+            if fmt == "markdown":
+                self._send_download(
+                    run.get("research_brief", "").encode("utf-8"),
+                    "text/markdown; charset=utf-8",
+                    f"research_brief_{run_id}.md",
+                )
+            else:
+                self._send_download(
+                    _format_csv(run),
+                    "text/csv; charset=utf-8",
+                    f"research_sources_{run_id}.csv",
+                )
+            return
+
+        m_run = re.fullmatch(r"/api/runs/([a-zA-Z0-9_-]+)", path)
+        if m_run:
+            run = _get_run(m_run.group(1))
+            if not run:
+                self._send_json({"error": "Run not found."}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_json({"run": run})
+            return
+
+        self._serve_static(path)
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path != "/api/runs":
+            self._send_json({"error": "Not found."}, HTTPStatus.NOT_FOUND)
+            return
+
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(min(length, 32_768))
+            payload = json.loads(raw.decode("utf-8") or "{}")
+        except Exception:
+            self._send_json({"error": "Invalid JSON body."}, HTTPStatus.BAD_REQUEST)
+            return
+
+        topic = str(payload.get("topic", "")).strip()
+        if not topic:
+            self._send_json({"error": "Enter a research topic to continue."}, HTTPStatus.BAD_REQUEST)
+            return
+
+        sources = payload.get("sources") or ["arxiv", "crossref"]
+        per_source = int(payload.get("per_source", 4))
+        enable_ai = bool(payload.get("enable_ai", True))
+
+        run = execute_research_run(
+            topic=topic,
+            sources=sources,
+            per_source=per_source,
+            enable_ai=enable_ai,
+        )
+        _save_run(run)
+        self._send_json({"run": run}, HTTPStatus.CREATED)
+
+    def _handle_sse_run(self, query_string: str) -> None:
+        qs = parse_qs(query_string)
+        topic = (qs.get("topic", [""])[0]).strip()
+        if not topic:
+            self._send_json({"error": "Enter a research topic to continue."}, HTTPStatus.BAD_REQUEST)
+            return
+
+        raw_sources = qs.get("sources", ["arxiv,crossref"])[0]
+        sources = [s.strip() for s in raw_sources.split(",") if s.strip()]
+        try:
+            per_source = int(qs.get("per_source", ["4"])[0])
+        except ValueError:
+            per_source = 4
+        enable_ai = qs.get("enable_ai", ["true"])[0].lower() != "false"
+
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+
+        event_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
+
+        def worker() -> None:
+            try:
+                run = execute_research_run(
+                    topic=topic,
+                    sources=sources,
+                    per_source=per_source,
+                    enable_ai=enable_ai,
+                    emit=event_queue.put,
+                )
+                _save_run(run)
+            except Exception as exc:
+                event_queue.put({"type": "error", "message": f"{type(exc).__name__}: {exc}"})
+            finally:
+                event_queue.put(None)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        try:
+            while True:
+                evt = event_queue.get()
+                if evt is None:
+                    break
+                data = f"data: {json.dumps(evt, ensure_ascii=False)}\n\n".encode("utf-8")
+                self.wfile.write(data)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
+    def _serve_static(self, req_path: str) -> None:
+        rel = "index.html" if req_path in ("/", "") else req_path.lstrip("/")
+        candidate = (STATIC_DIR / rel).resolve()
+        if not str(candidate).startswith(str(STATIC_DIR.resolve())) or not candidate.is_file():
+            # SPA fallback for clean paths
+            candidate = STATIC_DIR / "index.html"
+        content_type, _ = mimetypes.guess_type(str(candidate))
+        data = candidate.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", f"{content_type or 'application/octet-stream'}; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def main() -> None:
+    _load_existing_runs()
+    host = os.environ.get("HOST", "127.0.0.1")
+    port = int(os.environ.get("PORT", "8000"))
+    server = ThreadingHTTPServer((host, port), ResearchPilotHandler)
+    status = get_llm_status()
+    mode = f"AI enabled ({status['model_id']})" if status["llm_configured"] else "API-only mode (no GROQ_API_KEY set)"
+    print(f"ResearchPilot running at http://{host}:{port} | {mode}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down ResearchPilot.")
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
