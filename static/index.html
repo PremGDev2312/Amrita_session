@@ -350,13 +350,21 @@
         <div class="panels-container">
           <!-- TAB 1: OVERVIEW -->
           <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" tabindex="0">
-            <div class="panel-inner overview-grid">
-              <div class="brief-column">
-                <div class="section-header-inline">
-                  <h3>Research brief</h3>
-                  <span id="criticStatusChip" class="badge badge-info"></span>
+            <div id="overviewGrid" class="panel-inner overview-grid">
+              <div class="brief-column brief-sheet">
+                <div class="brief-toolbar">
+                  <div class="brief-toolbar-title">
+                    <h3>Research brief</h3>
+                    <span id="briefMetaPill" class="meta-pill" hidden></span>
+                  </div>
+                  <div class="brief-toolbar-actions">
+                    <span id="criticStatusChip" class="badge badge-info"></span>
+                    <button type="button" id="briefWidthToggle" class="btn-secondary btn-compact" aria-pressed="false">
+                      Expand view
+                    </button>
+                  </div>
                 </div>
-                <div id="renderedBrief" class="prose-brief"></div>
+                <article id="renderedBrief" class="prose-brief" aria-label="Synthesized research brief"></article>
               </div>
               <div class="side-column">
                 <div class="subpanel">

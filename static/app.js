@@ -67,6 +67,9 @@ const els = {
   tabs: [...document.querySelectorAll('[role="tab"]')],
   tabPanels: [...document.querySelectorAll('[role="tabpanel"]')],
 
+  overviewGrid: document.getElementById("overviewGrid"),
+  briefMetaPill: document.getElementById("briefMetaPill"),
+  briefWidthToggle: document.getElementById("briefWidthToggle"),
   criticStatusChip: document.getElementById("criticStatusChip"),
   renderedBrief: document.getElementById("renderedBrief"),
   themeSignalsChart: document.getElementById("themeSignalsChart"),
@@ -337,61 +340,372 @@ function linkCitations(escapedHtml) {
   });
 }
 
-function renderMarkdownSafe(markdownText) {
-  const lines = String(markdownText || "").split(/\r?\n/);
-  const out = [];
-  let inList = false;
+function formatBareUrlLabel(url) {
+  return url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
+}
 
-  const closeList = () => {
-    if (inList) {
-      out.push("</ul>");
-      inList = false;
-    }
+function formatInlineMarkdown(rawText) {
+  const tokens = [];
+  const stash = (html) => {
+    const key = `\u0000TOK${tokens.length}\u0000`;
+    tokens.push(html);
+    return key;
   };
 
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
+  let text = String(rawText ?? "");
+
+  // 1. Protect inline code spans first
+  text = text.replace(/`([^`\n]+)`/g, (_, code) => {
+    return stash(`<code class="brief-inline-code">${escapeHtml(code)}</code>`);
+  });
+
+  // 2. Protect explicit Markdown links [label](https://...)
+  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+    const safeUrl = escapeHtml(url);
+    return stash(
+      `<a class="brief-link" href="${safeUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`
+    );
+  });
+
+  // 3. Protect bare URLs so italics/underscore never mangle URLs
+  text = text.replace(/(^|[\s(>])(https?:\/\/[^\s<)]+?)([.,;:)]*)(?=\s|$)/g, (_, pre, url, trail) => {
+    const safeUrl = escapeHtml(url);
+    const label = escapeHtml(formatBareUrlLabel(url));
+    return `${pre}${stash(
+      `<a class="brief-link brief-link-url" href="${safeUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`
+    )}${trail}`;
+  });
+
+  // 4. Escape remaining plain text
+  text = escapeHtml(text);
+
+  // 5. Bold and italic emphasis
+  text = text.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  text = text.replace(/(^|[\s(>*])\*([^*\n]+?)\*(?=$|[\s.,;:!?)]|<)/g, "$1<em>$2</em>");
+
+  // 6. Subtle styling for DOI labels not already inside links
+  text = text.replace(/\bDOI:\s*(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)/gi, (_, doi) => {
+    return `<span class="brief-doi-tag">DOI: ${doi}</span>`;
+  });
+
+  // 7. Interactive [ID] citation pills
+  text = linkCitations(text);
+
+  // 8. Restore stashed inline code & links
+  return text.replace(/\u0000TOK(\d+)\u0000/g, (_, idx) => tokens[Number(idx)] || "");
+}
+
+function splitTableCells(rowLine) {
+  const trimmed = rowLine.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return trimmed.split("|").map((cell) => cell.trim());
+}
+
+function isTableSeparator(line) {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|") && !trimmed.includes("-")) return false;
+  const cells = splitTableCells(trimmed);
+  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function parseTableAlignments(separatorLine) {
+  return splitTableCells(separatorLine).map((c) => {
+    const left = c.startsWith(":");
+    const right = c.endsWith(":");
+    if (left && right) return "center";
+    if (right) return "right";
+    return "left";
+  });
+}
+
+function classifyBriefSection(headingText) {
+  const h = headingText.toLowerCase();
+  if (h.includes("scope")) return "brief-section--scope";
+  if (h.includes("thematic") || h.includes("overview") || h.includes("synthesis")) return "brief-section--synthesis";
+  if (h.includes("establish") || h.includes("evidence")) return "brief-section--evidence";
+  if (h.includes("question")) return "brief-section--questions";
+  if (h.includes("limitation")) return "brief-section--limitations";
+  if (h.includes("reference")) return "brief-section--references";
+  return "";
+}
+
+function renderBriefBlocks(lines, sectionKind, paperIdSet) {
+  const out = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const raw = lines[i];
+    const line = raw.trim();
+
     if (!line) {
-      closeList();
+      i++;
       continue;
     }
-    let escaped = escapeHtml(line);
-    escaped = escaped.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-    escaped = escaped.replace(
-      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
-    );
-    escaped = escaped.replace(
-      /(^|[\s(>])(https?:\/\/[^\s<)]+?)([.,;:)]*)(?=\s|$|<)/g,
-      '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>$3'
-    );
-    escaped = linkCitations(escaped);
 
-    if (line.startsWith("### ")) {
-      closeList();
-      out.push(`<h3>${escaped.slice(4)}</h3>`);
-    } else if (line.startsWith("## ")) {
-      closeList();
-      out.push(`<h2>${escaped.slice(3)}</h2>`);
-    } else if (line.startsWith("# ")) {
-      closeList();
-      out.push(`<h1>${escaped.slice(2)}</h1>`);
-    } else if (line.startsWith("> ")) {
-      closeList();
-      out.push(`<blockquote>${escaped.slice(5)}</blockquote>`);
-    } else if (/^[-*]\s+/.test(line)) {
-      if (!inList) {
-        out.push("<ul>");
-        inList = true;
+    // Fenced code block
+    if (line.startsWith("```")) {
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+        codeLines.push(lines[i]);
+        i++;
       }
-      out.push(`<li>${escaped.replace(/^[-*]\s+/, "")}</li>`);
-    } else {
-      closeList();
-      out.push(`<p>${escaped}</p>`);
+      if (i < lines.length) i++;
+      out.push(`<pre class="brief-code"><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+      continue;
     }
+
+    // Horizontal rule
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(line)) {
+      out.push(`<hr class="brief-divider">`);
+      i++;
+      continue;
+    }
+
+    // GFM Markdown table
+    if (
+      line.includes("|") &&
+      i + 1 < lines.length &&
+      isTableSeparator(lines[i + 1])
+    ) {
+      const headers = splitTableCells(line);
+      const alignments = parseTableAlignments(lines[i + 1]);
+      i += 2;
+      const rows = [];
+      while (i < lines.length) {
+        const rowRaw = lines[i].trim();
+        if (!rowRaw || !rowRaw.includes("|")) break;
+        rows.push(splitTableCells(rowRaw));
+        i++;
+      }
+
+      const theadHtml = `<thead><tr>${headers
+        .map((h, idx) => {
+          const align = alignments[idx] || "left";
+          return `<th scope="col" style="text-align:${align}">${formatInlineMarkdown(h)}</th>`;
+        })
+        .join("")}</tr></thead>`;
+
+      const tbodyHtml = `<tbody>${rows
+        .map((cells) => {
+          const nonEmpty = cells.filter((c) => c !== "");
+          const isGroupDivider =
+            cells.length > 1 &&
+            nonEmpty.length === 1 &&
+            cells[0] !== "" &&
+            /^\*\*.+\*\*$/.test(cells[0]);
+          if (isGroupDivider) {
+            return `<tr class="brief-table-group"><td colspan="${headers.length}">${formatInlineMarkdown(cells[0])}</td></tr>`;
+          }
+          return `<tr>${headers
+            .map((h, idx) => {
+              const cellText = cells[idx] ?? "";
+              const align = alignments[idx] || "left";
+              const labelAttr = escapeHtml(h.replace(/\*\*/g, ""));
+              return `<td data-label="${labelAttr}" style="text-align:${align}">${
+                cellText ? formatInlineMarkdown(cellText) : '<span class="brief-empty-cell">—</span>'
+              }</td>`;
+            })
+            .join("")}</tr>`;
+        })
+        .join("")}</tbody>`;
+
+      out.push(
+        `<div tabindex="0" role="region" aria-label="Structured brief table" class="brief-table-wrap"><table class="brief-table">${theadHtml}${tbodyHtml}</table></div>`
+      );
+      continue;
+    }
+
+    // Headings inside section (###)
+    if (line.startsWith("### ")) {
+      out.push(`<h3>${formatInlineMarkdown(line.slice(4))}</h3>`);
+      i++;
+      continue;
+    }
+
+    // Blockquote (combine contiguous > lines)
+    if (line.startsWith("> ")) {
+      const quoteLines = [];
+      while (i < lines.length && lines[i].trim().startsWith("> ")) {
+        quoteLines.push(lines[i].trim().slice(2));
+        i++;
+      }
+      out.push(
+        `<blockquote class="brief-callout">${quoteLines
+          .map((q) => formatInlineMarkdown(q))
+          .join("<br>")}</blockquote>`
+      );
+      continue;
+    }
+
+    // Ordered list (1. ... )
+    if (/^\d+\.\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        const m = lines[i].trim().match(/^(\d+)\.\s+(.*)$/);
+        items.push({ num: Number(m[1]), body: m[2] });
+        i++;
+      }
+      if (sectionKind === "brief-section--references") {
+        out.push(
+          `<ol class="brief-refs-list">${items
+            .map((it) => {
+              const inspectChip = paperIdSet.has(it.num)
+                ? `<button type="button" class="cite-chip" data-cite-id="${it.num}" aria-label="Inspect paper ${it.num}">[${it.num}]</button>`
+                : `<span class="brief-ref-num">[${it.num}]</span>`;
+              return `<li class="brief-ref-item"><div class="brief-ref-badge">${inspectChip}</div><div class="brief-ref-body">${formatInlineMarkdown(it.body)}</div></li>`;
+            })
+            .join("")}</ol>`
+        );
+      } else if (sectionKind === "brief-section--questions") {
+        out.push(
+          `<ol class="brief-questions-list">${items
+            .map(
+              (it) =>
+                `<li class="brief-question-item"><span class="brief-q-num">${it.num}</span><div class="brief-q-body">${formatInlineMarkdown(it.body)}</div></li>`
+            )
+            .join("")}</ol>`
+        );
+      } else {
+        out.push(
+          `<ol class="brief-ol">${items
+            .map((it) => `<li>${formatInlineMarkdown(it.body)}</li>`)
+            .join("")}</ol>`
+        );
+      }
+      continue;
+    }
+
+    // Unordered list (- / * )
+    if (/^[-*•]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^[-*•]\s+/, ""));
+        i++;
+      }
+      out.push(
+        `<ul class="brief-ul">${items
+          .map((item) => `<li>${formatInlineMarkdown(item)}</li>`)
+          .join("")}</ul>`
+      );
+      continue;
+    }
+
+    // Special case: retrieval-only reference paragraphs starting with [1]
+    if (sectionKind === "brief-section--references" && /^\[(\d+)\]\s+/.test(line)) {
+      const refItems = [];
+      while (i < lines.length && /^\[(\d+)\]\s+/.test(lines[i].trim())) {
+        const m = lines[i].trim().match(/^\[(\d+)\]\s+(.*)$/);
+        refItems.push({ num: Number(m[1]), body: m[2] });
+        i++;
+      }
+      out.push(
+        `<ol class="brief-refs-list">${refItems
+          .map((it) => {
+            const badge = `<button type="button" class="cite-chip" data-cite-id="${it.num}" aria-label="Inspect paper ${it.num}">[${it.num}]</button>`;
+            return `<li class="brief-ref-item"><div class="brief-ref-badge">${badge}</div><div class="brief-ref-body">${formatInlineMarkdown(it.body)}</div></li>`;
+          })
+          .join("")}</ol>`
+      );
+      continue;
+    }
+
+    // Paragraph (gather contiguous plain text lines until blank line or block starter)
+    const paraLines = [];
+    while (i < lines.length) {
+      const pRaw = lines[i].trim();
+      if (
+        !pRaw ||
+        pRaw.startsWith("### ") ||
+        pRaw.startsWith("## ") ||
+        pRaw.startsWith("# ") ||
+        pRaw.startsWith("> ") ||
+        pRaw.startsWith("```") ||
+        /^[-*•]\s+/.test(pRaw) ||
+        /^\d+\.\s+/.test(pRaw) ||
+        /^(-{3,}|\*{3,}|_{3,})$/.test(pRaw) ||
+        (pRaw.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
+      ) {
+        break;
+      }
+      paraLines.push(pRaw);
+      i++;
+    }
+    out.push(`<p>${paraLines.map((p) => formatInlineMarkdown(p)).join(" ")}</p>`);
   }
-  closeList();
+
   return out.join("");
+}
+
+function renderMarkdownSafe(markdownText, run = null) {
+  const raw = String(markdownText || "").trim();
+  if (!raw) {
+    return `<p class="field-hint">No research brief generated for this run.</p>`;
+  }
+
+  const lines = raw.split(/\r?\n/);
+  const paperIdSet = new Set((run?.papers || []).map((p) => Number(p.id)));
+  let docTitle = "";
+  const sections = [];
+  let current = { heading: "", kind: "", lines: [] };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!docTitle && trimmed.startsWith("# ") && !current.heading && current.lines.every((l) => !l.trim())) {
+      docTitle = trimmed.slice(2).trim();
+      continue;
+    }
+    if (trimmed.startsWith("## ")) {
+      if (current.heading || current.lines.some((l) => l.trim())) {
+        sections.push(current);
+      }
+      const hText = trimmed.slice(3).trim();
+      current = { heading: hText, kind: classifyBriefSection(hText), lines: [] };
+      continue;
+    }
+    current.lines.push(line);
+  }
+  if (current.heading || current.lines.some((l) => l.trim())) {
+    sections.push(current);
+  }
+
+  const navSections = sections
+    .map((sec, idx) => ({ sec, idx }))
+    .filter((entry) => Boolean(entry.sec.heading));
+
+  const tocHtml =
+    navSections.length >= 3
+      ? `<nav class="brief-toc" aria-label="Brief sections">${navSections
+          .map(
+            ({ sec, idx }) =>
+              `<a class="brief-toc-link" href="#brief-sec-${idx}">${escapeHtml(sec.heading)}</a>`
+          )
+          .join("")}</nav>`
+      : "";
+
+  const heroHtml = docTitle
+    ? `<header class="brief-hero">
+         <span class="brief-kicker">${run?.ai_enabled ? "Synthesized Brief" : "Metadata Summary"}</span>
+         <h1>${formatInlineMarkdown(docTitle)}</h1>
+         ${tocHtml}
+       </header>`
+    : tocHtml
+    ? `<header class="brief-hero">${tocHtml}</header>`
+    : "";
+
+  const sectionsHtml = sections
+    .map((sec, idx) => {
+      const bodyHtml = renderBriefBlocks(sec.lines, sec.kind, paperIdSet);
+      if (!sec.heading) {
+        return `<div class="brief-lead">${bodyHtml}</div>`;
+      }
+      return `<section id="brief-sec-${idx}" class="brief-section ${sec.kind}">
+        <h2 class="brief-section-title">${formatInlineMarkdown(sec.heading)}</h2>
+        ${bodyHtml}
+      </section>`;
+    })
+    .join("");
+
+  return `${heroHtml}<div class="brief-sections">${sectionsHtml}</div>`;
 }
 
 /* BibTeX helper for single paper */
@@ -849,7 +1163,17 @@ function renderRun(run) {
   els.metricRoundsNote.textContent = `${run.rounds_used} search round(s) used`;
 
   els.criticStatusChip.textContent = `Critic: ${run.critic_status || "N/A"}`;
-  els.renderedBrief.innerHTML = renderMarkdownSafe(run.research_brief);
+  const briefWords = String(run.research_brief || "").trim().split(/\s+/).filter(Boolean).length;
+  if (els.briefMetaPill) {
+    if (briefWords > 0) {
+      const readMin = Math.max(1, Math.round(briefWords / 200));
+      els.briefMetaPill.textContent = `${briefWords} words · ~${readMin} min read`;
+      els.briefMetaPill.hidden = false;
+    } else {
+      els.briefMetaPill.hidden = true;
+    }
+  }
+  els.renderedBrief.innerHTML = renderMarkdownSafe(run.research_brief, run);
 
   // Charts
   renderSignalBars(
@@ -1191,6 +1515,12 @@ els.exportBibBtn.addEventListener("click", () => {
 els.copySummaryBtn.addEventListener("click", () => {
   if (!state.activeRun?.research_brief) return;
   copyText(state.activeRun.research_brief, "Research brief copied to clipboard.");
+});
+
+els.briefWidthToggle?.addEventListener("click", () => {
+  const expanded = els.overviewGrid.classList.toggle("is-brief-expanded");
+  els.briefWidthToggle.setAttribute("aria-pressed", String(expanded));
+  els.briefWidthToggle.textContent = expanded ? "Split view" : "Expand view";
 });
 
 /* History & Server Health */
