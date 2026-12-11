@@ -263,34 +263,6 @@ body {
   gap: 10px;
 }
 
-.server-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 11px;
-  border-radius: var(--radius-pill);
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
-  font-size: 12px;
-  font-weight: 550;
-  color: var(--ink-secondary);
-}
-
-.status-dot {
-  inline-size: 8px;
-  block-size: 8px;
-  border-radius: 50%;
-  background: var(--ink-muted);
-}
-
-.server-pill[data-configured="true"] .status-dot {
-  background: var(--success);
-}
-
-.server-pill[data-configured="false"] .status-dot {
-  background: var(--warning);
-}
-
 .icon-btn {
   inline-size: 36px;
   block-size: 36px;

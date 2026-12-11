@@ -18,8 +18,6 @@ const els = {
   navLinks: document.querySelectorAll(".nav-link"),
   viewPanels: document.querySelectorAll("[data-view-panel]"),
   runsCountBadge: document.getElementById("runsCountBadge"),
-  serverStatusPill: document.getElementById("serverStatusPill"),
-  serverStatusText: document.getElementById("serverStatusText"),
   liveAnnouncer: document.getElementById("liveAnnouncer"),
   toastRegion: document.getElementById("toastRegion"),
 
@@ -1592,10 +1590,6 @@ async function init() {
     const data = await res.json();
     state.llmConfigured = Boolean(data.llm_configured);
     state.modelId = data.model_id || state.modelId;
-    els.serverStatusPill.dataset.configured = String(state.llmConfigured);
-    els.serverStatusText.textContent = state.llmConfigured
-      ? `AI ready (${state.modelId})`
-      : "API-only mode (no server key)";
     if (!state.llmConfigured) {
       els.enableAiCheckbox.checked = false;
       els.enableAiCheckbox.disabled = true;
@@ -1605,7 +1599,7 @@ async function init() {
       els.enableAiCheckbox.disabled = false;
     }
   } catch {
-    els.serverStatusText.textContent = "Server status unavailable";
+    // Keep existing defaults if /api/health is temporarily unreachable
   }
   updateSettingsSummary();
   loadRunHistory();
