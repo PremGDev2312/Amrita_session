@@ -98,6 +98,10 @@
                   <input type="checkbox" id="srcCrossref" name="sources" value="crossref" checked>
                   <span>Crossref</span>
                 </label>
+                <label class="pill-toggle" for="srcOpenalex">
+                  <input type="checkbox" id="srcOpenalex" name="sources" value="openalex" checked>
+                  <span>OpenAlex</span>
+                </label>
 
                 <label class="select-pill" for="perSourceSelect">
                   <span class="select-pill-label">Limit</span>
@@ -107,6 +111,11 @@
                     <option value="6">6 / source</option>
                     <option value="8">8 / source</option>
                   </select>
+                </label>
+
+                <label class="pill-toggle" for="enableResourcesCheckbox">
+                  <input type="checkbox" id="enableResourcesCheckbox" checked>
+                  <span>Datasets &amp; code</span>
                 </label>
 
                 <label class="pill-toggle" for="enableAiCheckbox">
@@ -136,7 +145,15 @@
                 </div>
                 <div>
                   <strong>Crossref</strong>
-                  <p>Publisher DOI metadata across disciplines; abstracts are included only when deposited by the publisher.</p>
+                  <p>Publisher DOI metadata across disciplines; abstracts depend on publisher deposits.</p>
+                </div>
+                <div>
+                  <strong>OpenAlex</strong>
+                  <p>Open scholarly graph providing citation counts, journal/conference venues, OA PDFs, and abstracts.</p>
+                </div>
+                <div>
+                  <strong>Datasets &amp; Code</strong>
+                  <p>Public datasets (Hugging Face, Zenodo, optional Kaggle) and reference GitHub implementations.</p>
                 </div>
               </div>
             </div>
@@ -162,7 +179,7 @@
               <li class="stepper-item" data-step="retrieve" data-state="waiting">
                 <span class="step-icon" aria-hidden="true"></span>
                 <div class="step-body">
-                  <strong>2. arXiv / Crossref queried</strong>
+                  <strong>2. Scholarly APIs &amp; datasets queried</strong>
                   <span class="step-detail">Waiting…</span>
                 </div>
               </li>
@@ -322,6 +339,7 @@
           <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Research run results">
             <button type="button" role="tab" id="tab-overview" aria-selected="true" focusgroupstart data-tab-target="overview">Overview</button>
             <button type="button" role="tab" id="tab-papers" aria-selected="false" tabindex="-1" data-tab-target="papers">Papers</button>
+            <button type="button" role="tab" id="tab-resources" aria-selected="false" tabindex="-1" data-tab-target="resources">Datasets &amp; code</button>
             <button type="button" role="tab" id="tab-synthesis" aria-selected="false" tabindex="-1" data-tab-target="synthesis">Synthesis</button>
             <button type="button" role="tab" id="tab-questions" aria-selected="false" tabindex="-1" data-tab-target="questions">Research questions</button>
             <button type="button" role="tab" id="tab-dois" aria-selected="false" tabindex="-1" data-tab-target="dois">DOI checks</button>
@@ -369,6 +387,7 @@
                   <button type="button" class="filter-pill" data-paper-filter="all" aria-pressed="true">All</button>
                   <button type="button" class="filter-pill" data-paper-filter="arxiv" aria-pressed="false">arXiv</button>
                   <button type="button" class="filter-pill" data-paper-filter="crossref" aria-pressed="false">Crossref</button>
+                  <button type="button" class="filter-pill" data-paper-filter="openalex" aria-pressed="false">OpenAlex</button>
                   <button type="button" class="filter-pill" data-paper-filter="abstract" aria-pressed="false">Has abstract</button>
                   <button type="button" id="yearFilterChip" class="filter-pill filter-pill-year" hidden></button>
                 </div>
@@ -387,9 +406,10 @@
                   <thead>
                     <tr>
                       <th scope="col" data-type="number"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="0">ID</button></th>
-                      <th scope="col" data-type="text"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="1">Paper</button></th>
+                      <th scope="col" data-type="text"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="1">Paper &amp; venue</button></th>
                       <th scope="col" data-type="number"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="2">Year</button></th>
-                      <th scope="col" data-type="text"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="3">Source</button></th>
+                      <th scope="col" data-type="number"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="3">Citations</button></th>
+                      <th scope="col" data-type="text"><button type="button" class="sort-btn" aria-description="Sortable" data-sort-col="4">Source</button></th>
                       <th scope="col">Actions</th>
                     </tr>
                   </thead>
@@ -397,6 +417,26 @@
                 </table>
               </div>
               <p id="papersEmptyFilterMsg" class="field-hint" hidden>No papers match the current filter.</p>
+            </div>
+          </div>
+
+          <!-- TAB 2B: DATASETS & CODE -->
+          <div role="tabpanel" id="panel-resources" aria-labelledby="tab-resources" hidden>
+            <div class="panel-inner resources-layout">
+              <div class="resources-header-bar">
+                <p class="field-hint" id="resourcesSummaryNote">Public benchmark datasets and open-source reference implementations matching this topic.</p>
+                <a id="kaggleDirectLink" class="btn-secondary" href="https://www.kaggle.com/datasets" target="_blank" rel="noopener noreferrer">Browse Kaggle datasets ↗</a>
+              </div>
+              <div class="resources-grid">
+                <section aria-labelledby="datasetsHeading">
+                  <h3 id="datasetsHeading">Public datasets</h3>
+                  <div id="datasetsList" class="resource-cards"></div>
+                </section>
+                <section aria-labelledby="reposHeading">
+                  <h3 id="reposHeading">Reference code repositories</h3>
+                  <div id="reposList" class="resource-cards"></div>
+                </section>
+              </div>
             </div>
           </div>
 
@@ -495,7 +535,10 @@
           <h2>Configuring Groq on the server</h2>
           <p class="field-hint">Never enter API keys in the browser. Put <code>GROQ_API_KEY</code> in your local <code>.env</code> file or set it in your terminal before starting the server.</p>
           <h3>Local .env file (recommended)</h3>
-          <pre class="code-block">GROQ_API_KEY=your_key_here</pre>
+          <pre class="code-block">GROQ_API_KEY=your_key_here
+# Optional: enable live Kaggle dataset search
+# KAGGLE_USERNAME=your_kaggle_username
+# KAGGLE_KEY=your_kaggle_key</pre>
           <h3>macOS (Terminal)</h3>
           <pre class="code-block">export GROQ_API_KEY="your_key_here"
 python3 app.py</pre>

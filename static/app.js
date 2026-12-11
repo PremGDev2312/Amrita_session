@@ -31,7 +31,9 @@ const els = {
   settingsPanel: document.getElementById("settingsPanel"),
   srcArxiv: document.getElementById("srcArxiv"),
   srcCrossref: document.getElementById("srcCrossref"),
+  srcOpenalex: document.getElementById("srcOpenalex"),
   perSourceSelect: document.getElementById("perSourceSelect"),
+  enableResourcesCheckbox: document.getElementById("enableResourcesCheckbox"),
   enableAiCheckbox: document.getElementById("enableAiCheckbox"),
   aiModeNote: document.getElementById("aiModeNote"),
   runSubmitBtn: document.getElementById("runSubmitBtn"),
@@ -79,6 +81,11 @@ const els = {
   papersTableBody: document.getElementById("papersTableBody"),
   papersTableStatus: document.getElementById("papersTableStatus"),
   papersEmptyFilterMsg: document.getElementById("papersEmptyFilterMsg"),
+
+  resourcesSummaryNote: document.getElementById("resourcesSummaryNote"),
+  kaggleDirectLink: document.getElementById("kaggleDirectLink"),
+  datasetsList: document.getElementById("datasetsList"),
+  reposList: document.getElementById("reposList"),
 
   synthesisContent: document.getElementById("synthesisContent"),
   questionsContent: document.getElementById("questionsContent"),
@@ -244,7 +251,7 @@ els.settingsToggle.addEventListener("click", () => {
   els.settingsPanel.hidden = expanded;
 });
 
-[els.srcArxiv, els.srcCrossref, els.perSourceSelect, els.enableAiCheckbox].forEach((el) => {
+[els.srcArxiv, els.srcCrossref, els.srcOpenalex, els.perSourceSelect, els.enableResourcesCheckbox, els.enableAiCheckbox].forEach((el) => {
   el.addEventListener("change", updateSettingsSummary);
 });
 
@@ -413,26 +420,32 @@ function renderInspectorAt(index) {
   const p = papers[index];
   const doiCheck = (state.activeRun?.doi_checks || []).find((d) => d.evidence_id === p.id);
 
+  const citeVal = p.cited_by_count !== null && p.cited_by_count !== undefined
+    ? `Cited by ${p.cited_by_count}`
+    : "Citations N/A";
   els.inspectorBadges.innerHTML = `
     <span class="badge badge-neutral">Evidence [${p.id}]</span>
     <span class="badge ${p.is_preprint ? "badge-info" : "badge-neutral"}">${escapeHtml(p.source)}${p.is_preprint ? " · Preprint" : ""}</span>
     <span class="badge badge-neutral">${escapeHtml(p.year)}</span>
+    <span class="badge badge-neutral">${escapeHtml(citeVal)}</span>
     <span class="badge ${p.abstract_available ? "badge-success" : "badge-warning"}">${p.abstract_available ? "Abstract available" : "Abstract missing"}</span>
   `;
   els.inspectorTitle.textContent = p.title;
   els.inspectorAuthors.textContent = (p.authors || []).join(", ") || "Authors not supplied";
 
+  const venueLine = p.venue ? `<div><strong>Venue:</strong> ${escapeHtml(p.venue)}</div>` : "";
   if (p.doi) {
     const crStatus = doiCheck?.status || "Not checked";
     const sim = doiCheck?.title_similarity !== null && doiCheck?.title_similarity !== undefined
       ? ` (similarity: ${doiCheck.title_similarity.toFixed(3)})`
       : "";
     els.inspectorDoiBox.innerHTML = `
+      ${venueLine}
       <div><strong>DOI:</strong> <code>${escapeHtml(p.doi)}</code></div>
       <div><strong>Crossref check:</strong> ${escapeHtml(crStatus)}${escapeHtml(sim)}</div>
     `;
   } else {
-    els.inspectorDoiBox.innerHTML = `<div><strong>DOI:</strong> Not supplied by source</div>`;
+    els.inspectorDoiBox.innerHTML = `${venueLine}<div><strong>DOI:</strong> Not supplied by source</div>`;
   }
 
   els.inspectorAbstract.textContent = p.abstract || "No abstract supplied by source.";
@@ -594,6 +607,7 @@ function applyPaperFilters() {
       mode === "all" ||
       (mode === "arxiv" && source === "arXiv") ||
       (mode === "crossref" && source === "Crossref") ||
+      (mode === "openalex" && source === "OpenAlex") ||
       (mode === "abstract" && hasAbs);
     const matchYear = !yearFilter || rowYear === yearFilter;
     const match = matchMode && matchYear && (!query || text.includes(query));
@@ -650,10 +664,11 @@ function renderYearTimeline(container, papers) {
   for (const p of papers) {
     const yr = String(p.year || "Unknown");
     if (!buckets.has(yr)) {
-      buckets.set(yr, { year: yr, arxiv: 0, crossref: 0, total: 0, titles: [] });
+      buckets.set(yr, { year: yr, arxiv: 0, crossref: 0, openalex: 0, total: 0, titles: [] });
     }
     const b = buckets.get(yr);
     if (p.source === "arXiv") b.arxiv += 1;
+    else if (p.source === "OpenAlex") b.openalex += 1;
     else b.crossref += 1;
     b.total += 1;
     b.titles.push(`[${p.id}] ${p.title}`);
@@ -708,15 +723,18 @@ function renderYearTimeline(container, papers) {
     .map((d, i) => {
       const cx = padL + i * stepX + stepX / 2;
       const bx = cx - barW / 2;
+      const openH = (d.openalex / maxY) * plotH;
       const crossH = (d.crossref / maxY) * plotH;
       const arxivH = (d.arxiv / maxY) * plotH;
-      const crossY = padT + plotH - crossH;
+      const openY = padT + plotH - openH;
+      const crossY = openY - crossH;
       const arxivY = crossY - arxivH;
 
       return `
         <g class="timeline-bar-group" tabindex="0" role="button" data-year="${escapeHtml(d.year)}"
-           aria-label="${escapeHtml(d.year)}: ${d.total} paper(s) (${d.arxiv} arXiv, ${d.crossref} Crossref). Activate to filter Papers tab.">
+           aria-label="${escapeHtml(d.year)}: ${d.total} paper(s) (${d.arxiv} arXiv, ${d.crossref} Crossref, ${d.openalex} OpenAlex). Activate to filter Papers tab.">
           <rect class="timeline-bar-bg" x="${(padL + i * stepX).toFixed(1)}" y="${padT - 4}" width="${stepX.toFixed(1)}" height="${plotH + 8}" rx="6" />
+          ${d.openalex > 0 ? `<rect class="timeline-bar-openalex" x="${bx.toFixed(1)}" y="${openY.toFixed(1)}" width="${barW.toFixed(1)}" height="${openH.toFixed(1)}" rx="3" />` : ""}
           ${d.crossref > 0 ? `<rect class="timeline-bar-crossref" x="${bx.toFixed(1)}" y="${crossY.toFixed(1)}" width="${barW.toFixed(1)}" height="${crossH.toFixed(1)}" rx="3" />` : ""}
           ${d.arxiv > 0 ? `<rect class="timeline-bar-arxiv" x="${bx.toFixed(1)}" y="${arxivY.toFixed(1)}" width="${barW.toFixed(1)}" height="${arxivH.toFixed(1)}" rx="3" />` : ""}
           <text class="timeline-axis-text" x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle">${escapeHtml(d.year)}</text>
@@ -733,7 +751,8 @@ function renderYearTimeline(container, papers) {
     <div class="timeline-legend">
       <span class="timeline-legend-item"><span class="timeline-dot timeline-dot-arxiv" aria-hidden="true"></span>arXiv</span>
       <span class="timeline-legend-item"><span class="timeline-dot timeline-dot-crossref" aria-hidden="true"></span>Crossref</span>
-      <span class="timeline-legend-item"><span class="timeline-dot-trend" aria-hidden="true"></span>Total trend</span>
+      <span class="timeline-legend-item"><span class="timeline-dot timeline-dot-openalex" aria-hidden="true"></span>OpenAlex</span>
+      <span class="timeline-legend-item"><span class="timeline-dot-trend" aria-hidden="true"></span>Total</span>
     </div>
     <svg class="timeline-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Interactive publication year distribution chart">
       ${gridSvg}
@@ -756,7 +775,7 @@ function renderYearTimeline(container, papers) {
     tooltip.innerHTML = `
       <div class="timeline-tooltip-head">
         <span>${escapeHtml(item.year)} · ${item.total} paper${item.total === 1 ? "" : "s"}</span>
-        <span class="meta-text">${item.arxiv} arXiv · ${item.crossref} Crossref</span>
+        <span class="meta-text">${item.arxiv} arXiv · ${item.crossref} Crossref · ${item.openalex} OpenAlex</span>
       </div>
       <div class="timeline-tooltip-sub">${preview}${escapeHtml(more)}</div>
     `;
@@ -851,21 +870,25 @@ function renderRun(run) {
     .map((item) => `<li>${escapeHtml(item)}</li>`)
     .join("");
 
-  // 5-column Papers table
+  // 6-column Papers table (with Venue & Citations)
   els.papersTableBody.innerHTML = "";
   for (const p of run.papers || []) {
     const tr = document.createElement("tr");
     const authorsStr = (p.authors || []).slice(0, 3).join(", ") || "Authors not supplied";
-    tr.dataset.searchText = `${p.title} ${authorsStr} ${p.source} ${p.doi || ""}`.toLowerCase();
+    const venueStr = p.venue || p.source;
+    tr.dataset.searchText = `${p.title} ${authorsStr} ${venueStr} ${p.source} ${p.doi || ""}`.toLowerCase();
     tr.dataset.source = p.source;
     tr.dataset.year = String(p.year || "Unknown");
     tr.dataset.hasAbstract = p.abstract_available ? "yes" : "no";
 
     const yearVal = /^\d{4}$/.test(String(p.year)) ? p.year : "0";
-    const sourceLabel = p.is_preprint ? "arXiv · Preprint" : "Crossref";
-    const sourceBadge = p.is_preprint
-      ? `<span class="badge badge-info">${sourceLabel}</span>`
-      : `<span class="badge badge-neutral">${sourceLabel}</span>`;
+    const citeNum = p.cited_by_count !== null && p.cited_by_count !== undefined ? p.cited_by_count : -1;
+    const citeText = citeNum >= 0 ? String(citeNum) : "—";
+    const sourceBadge = p.source === "arXiv"
+      ? `<span class="badge badge-info">arXiv · Preprint</span>`
+      : p.source === "OpenAlex"
+      ? `<span class="badge badge-success">OpenAlex</span>`
+      : `<span class="badge badge-neutral">Crossref</span>`;
     const absBadge = p.abstract_available
       ? `<span class="badge badge-success">Abstract</span>`
       : `<span class="badge badge-warning">No abstract</span>`;
@@ -876,10 +899,12 @@ function renderRun(run) {
         <span class="paper-cell-title">${escapeHtml(p.title)}</span>
         <div class="paper-cell-meta">
           <span>${escapeHtml(authorsStr)}</span>
+          ${venueStr ? `<span>· ${escapeHtml(venueStr)}</span>` : ""}
           ${p.doi ? `<code>DOI: ${escapeHtml(p.doi)}</code>` : ""}
         </div>
       </td>
       <td class="num-cell" data-label="Year" data-value="${yearVal}">${escapeHtml(p.year)}</td>
+      <td class="num-cell" data-label="Citations" data-value="${citeNum}">${citeText}</td>
       <td data-label="Source" data-value="${escapeHtml(p.source)}">
         <div style="display:grid;gap:5px;justify-items:start;">${sourceBadge}${absBadge}</div>
       </td>
@@ -895,6 +920,51 @@ function renderRun(run) {
     els.papersTableBody.appendChild(tr);
   }
   applyPaperFilters();
+
+  // Datasets & Code tab
+  const res = run.resources || {};
+  els.kaggleDirectLink.href = res.kaggle_search_url || "https://www.kaggle.com/datasets";
+  const dsItems = res.datasets || [];
+  const repoItems = res.repositories || [];
+  els.resourcesSummaryNote.textContent =
+    `${dsItems.length} public dataset(s) (Hugging Face, Zenodo${res.kaggle_configured ? ", Kaggle" : ""}) and ` +
+    `${repoItems.length} GitHub repository/repositories found.` +
+    (res.notes && res.notes.length ? ` Notes: ${res.notes.join("; ")}` : "");
+
+  els.datasetsList.innerHTML = dsItems.length
+    ? dsItems.map((ds) => `
+        <article class="resource-card">
+          <div class="resource-card-top">
+            <span class="resource-card-title">${escapeHtml(ds.title)}</span>
+            <span class="badge badge-info">${escapeHtml(ds.source)}</span>
+          </div>
+          <p class="resource-card-desc">${escapeHtml(ds.description)}</p>
+          <div class="resource-card-meta">
+            ${ds.downloads !== null && ds.downloads !== undefined ? `<span>${Number(ds.downloads).toLocaleString()} downloads</span>` : ""}
+            ${ds.likes !== null && ds.likes !== undefined ? `<span>${Number(ds.likes).toLocaleString()} likes</span>` : ""}
+            ${ds.doi ? `<code>DOI: ${escapeHtml(ds.doi)}</code>` : ""}
+            ${ds.url ? `<a class="btn-secondary" href="${escapeHtml(ds.url)}" target="_blank" rel="noopener noreferrer">Open dataset ↗</a>` : ""}
+          </div>
+        </article>
+      `).join("")
+    : `<p class="field-hint">No datasets returned (or Datasets &amp; code toggle was off). Use the Kaggle search button above to browse Kaggle directly.</p>`;
+
+  els.reposList.innerHTML = repoItems.length
+    ? repoItems.map((repo) => `
+        <article class="resource-card">
+          <div class="resource-card-top">
+            <span class="resource-card-title">${escapeHtml(repo.name)}</span>
+            <span class="badge badge-neutral">★ ${Number(repo.stars || 0).toLocaleString()}</span>
+          </div>
+          <p class="resource-card-desc">${escapeHtml(repo.description)}</p>
+          <div class="resource-card-meta">
+            <span>${escapeHtml(repo.language)}</span>
+            ${repo.updated ? `<span>Updated ${escapeHtml(repo.updated)}</span>` : ""}
+            ${repo.url ? `<a class="btn-secondary" href="${escapeHtml(repo.url)}" target="_blank" rel="noopener noreferrer">Open repo ↗</a>` : ""}
+          </div>
+        </article>
+      `).join("")
+    : `<p class="field-hint">No code repositories returned for this query.</p>`;
 
   // Synthesis tab
   const an = run.analysis || {};
@@ -922,6 +992,25 @@ function renderRun(run) {
     ? `<ul>${an.findings.map((f) => `<li>${linkCitations(escapeHtml(f.text))} ${formatChips(f.evidence_ids)}</li>`).join("")}</ul>`
     : `<p class="field-hint">None extracted.</p>`;
 
+  const matrixRows = an.paper_matrix || [];
+  const matrixHtml = matrixRows.length
+    ? `<div class="table-wrapper" style="margin-top:12px;">
+        <table class="data-table">
+          <thead><tr><th>ID</th><th>Method / approach</th><th>Dataset / domain</th><th>Key metric / outcome</th></tr></thead>
+          <tbody>
+            ${matrixRows.map((row) => `
+              <tr>
+                <td class="num-cell"><button type="button" class="cite-chip" data-cite-id="${escapeHtml(row.evidence_id)}">[${escapeHtml(row.evidence_id)}]</button></td>
+                <td>${escapeHtml(row.method || "—")}</td>
+                <td>${escapeHtml(row.dataset_or_domain || "—")}</td>
+                <td>${escapeHtml(row.key_metric || "—")}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>`
+    : "";
+
   els.synthesisContent.innerHTML = `
     <div class="synthesis-block">
       <h3>Main themes (Model synthesis)</h3>
@@ -932,6 +1021,7 @@ function renderRun(run) {
       ${methodsHtml}
       <h3>Findings explicitly stated in abstracts</h3>
       ${findingsHtml}
+      ${matrixHtml ? `<h3>Structured paper comparison matrix</h3>${matrixHtml}` : ""}
     </div>
   `;
 
@@ -1006,14 +1096,17 @@ els.form.addEventListener("submit", (e) => {
   const sources = [];
   if (els.srcArxiv.checked) sources.push("arxiv");
   if (els.srcCrossref.checked) sources.push("crossref");
+  if (els.srcOpenalex.checked) sources.push("openalex");
   if (!sources.length) {
-    sources.push("arxiv", "crossref");
+    sources.push("arxiv", "crossref", "openalex");
     els.srcArxiv.checked = true;
     els.srcCrossref.checked = true;
+    els.srcOpenalex.checked = true;
   }
 
   const perSource = els.perSourceSelect.value;
   const enableAi = els.enableAiCheckbox.checked;
+  const enableResources = els.enableResourcesCheckbox.checked;
 
   state.isRunning = true;
   els.runSubmitBtn.disabled = true;
@@ -1027,6 +1120,7 @@ els.form.addEventListener("submit", (e) => {
     sources: sources.join(","),
     per_source: perSource,
     enable_ai: String(enableAi),
+    enable_resources: String(enableResources),
   });
 
   if (state.eventSource) state.eventSource.close();

@@ -1,4 +1,4 @@
-"""Bounded research retrieval, synthesis, grounding critic, and DOI verification engine."""
+"""Bounded research retrieval, dataset/code discovery, synthesis, and DOI verification engine."""
 
 from __future__ import annotations
 
@@ -50,6 +50,22 @@ def clean_text(value: Any) -> str:
     return re.sub(r"\s+", " ", unescaped).strip()
 
 
+def _reconstruct_openalex_abstract(inv_index: dict[str, list[int]] | None) -> str:
+    """Rebuild plain-text abstract from OpenAlex's inverted index structure."""
+    if not inv_index or not isinstance(inv_index, dict):
+        return ""
+    positions: dict[int, str] = {}
+    for word, idxs in inv_index.items():
+        if not isinstance(idxs, list):
+            continue
+        for pos in idxs:
+            positions[int(pos)] = word
+    if not positions:
+        return ""
+    ordered = [positions[i] for i in sorted(positions)]
+    return clean_text(" ".join(ordered))
+
+
 def search_arxiv(query: str, max_results: int = 4) -> list[dict[str, Any]]:
     """Query the public arXiv Atom API and return normalized paper records."""
     url = "https://export.arxiv.org/api/query"
@@ -75,6 +91,8 @@ def search_arxiv(query: str, max_results: int = 4) -> list[dict[str, Any]]:
             "title": clean_text(entry.get("title", "")),
             "authors": authors,
             "year": (entry.get("published", "")[:4] or "Unknown"),
+            "venue": "arXiv Preprint",
+            "cited_by_count": None,
             "abstract": clean_text(entry.get("summary", "")),
             "doi": entry.get("arxiv_doi", None),
             "url": entry.get("id", ""),
@@ -89,7 +107,7 @@ def search_crossref(query: str, max_results: int = 4) -> list[dict[str, Any]]:
     params = {
         "query": query,
         "rows": max(1, min(int(max_results), 8)),
-        "select": "DOI,title,author,published,abstract,URL,type",
+        "select": "DOI,title,author,published,abstract,URL,type,container-title,is-referenced-by-count",
     }
     response = requests.get(url, params=params, headers=HEADERS, timeout=REQUEST_TIMEOUT)
     response.raise_for_status()
@@ -107,12 +125,17 @@ def search_crossref(query: str, max_results: int = 4) -> list[dict[str, Any]]:
         date_parts = ((item.get("published") or {}).get("date-parts") or [[None]])[0]
         year = str(date_parts[0]) if date_parts and date_parts[0] else "Unknown"
         doi = item.get("DOI")
+        venues = item.get("container-title") or []
+        venue = clean_text(venues[0]) if venues else (item.get("type") or "Crossref record")
+        cited = item.get("is-referenced-by-count")
         papers.append({
             "source": "Crossref",
-            "is_preprint": False,
+            "is_preprint": item.get("type") == "posted-content",
             "title": clean_text(title),
             "authors": authors,
             "year": year,
+            "venue": venue,
+            "cited_by_count": int(cited) if isinstance(cited, (int, float)) else None,
             "abstract": clean_text(item.get("abstract", "")),
             "doi": doi,
             "url": item.get("URL") or (f"https://doi.org/{doi}" if doi else ""),
@@ -121,23 +144,82 @@ def search_crossref(query: str, max_results: int = 4) -> list[dict[str, Any]]:
     return papers
 
 
+def search_openalex(query: str, max_results: int = 4) -> list[dict[str, Any]]:
+    """Query the public OpenAlex Works API for citation counts, venues, OA PDFs, and abstracts."""
+    url = "https://api.openalex.org/works"
+    params = {
+        "search": query,
+        "per-page": max(1, min(int(max_results), 8)),
+        "select": "id,doi,title,publication_year,cited_by_count,primary_location,open_access,authorships,abstract_inverted_index,type",
+    }
+    response = requests.get(url, params=params, headers=HEADERS, timeout=REQUEST_TIMEOUT)
+    response.raise_for_status()
+    items = response.json().get("results", [])
+
+    papers: list[dict[str, Any]] = []
+    for item in items:
+        authors = []
+        for auth in (item.get("authorships") or [])[:8]:
+            name = (auth.get("author") or {}).get("display_name")
+            if name:
+                authors.append(clean_text(name))
+        raw_doi = item.get("doi") or ""
+        doi = re.sub(r"^https?://doi\.org/", "", raw_doi, flags=re.IGNORECASE).strip() or None
+        loc = item.get("primary_location") or {}
+        src_obj = loc.get("source") or {}
+        venue = clean_text(src_obj.get("display_name") or item.get("type") or "OpenAlex work")
+        oa = item.get("open_access") or {}
+        oa_pdf = loc.get("pdf_url") or oa.get("oa_url")
+        landing = loc.get("landing_page_url") or (f"https://doi.org/{doi}" if doi else item.get("id", ""))
+        cited = item.get("cited_by_count")
+        papers.append({
+            "source": "OpenAlex",
+            "is_preprint": item.get("type") == "preprint",
+            "title": clean_text(item.get("title", "")),
+            "authors": authors,
+            "year": str(item.get("publication_year") or "Unknown"),
+            "venue": venue,
+            "cited_by_count": int(cited) if isinstance(cited, (int, float)) else None,
+            "abstract": _reconstruct_openalex_abstract(item.get("abstract_inverted_index")),
+            "doi": doi,
+            "url": landing,
+            "open_pdf": oa_pdf,
+        })
+    return papers
+
+
 ALLOWED_TOOLS: dict[str, Callable[[str, int], list[dict[str, Any]]]] = {
     "arxiv": search_arxiv,
     "crossref": search_crossref,
+    "openalex": search_openalex,
 }
 
 
 def deduplicate_papers(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Deduplicate retrieved papers by DOI or normalized title, preferring records with abstracts."""
+    """Deduplicate retrieved papers by DOI or normalized title, enriching metadata across sources."""
     unique: dict[str, dict[str, Any]] = {}
     for paper in records:
         doi = (paper.get("doi") or "").strip().lower()
         norm_title = re.sub(r"[^a-z0-9]", "", (paper.get("title") or "").lower())
         key = f"doi:{doi}" if doi else (f"title:{norm_title}" if norm_title else "")
-        if key:
-            prev = unique.get(key)
-            if prev is None or (not prev.get("abstract") and paper.get("abstract")):
-                unique[key] = paper
+        if not key:
+            continue
+        prev = unique.get(key)
+        if prev is None:
+            unique[key] = dict(paper)
+            continue
+        # Enrich existing record with fuller abstract, citation count, venue, or OA PDF.
+        if len(paper.get("abstract") or "") > len(prev.get("abstract") or ""):
+            prev["abstract"] = paper["abstract"]
+        if paper.get("cited_by_count") is not None:
+            if prev.get("cited_by_count") is None or paper["cited_by_count"] > prev["cited_by_count"]:
+                prev["cited_by_count"] = paper["cited_by_count"]
+        if not prev.get("open_pdf") and paper.get("open_pdf"):
+            prev["open_pdf"] = paper["open_pdf"]
+        if prev.get("venue") in (None, "", "Crossref record", "OpenAlex work") and paper.get("venue"):
+            prev["venue"] = paper["venue"]
+        if not prev.get("authors") and paper.get("authors"):
+            prev["authors"] = paper["authors"]
     return list(unique.values())
 
 
@@ -166,11 +248,145 @@ def _get_config_value(name: str, default: str = "") -> str:
     return _read_dotenv_vars().get(name, default).strip()
 
 
+def search_huggingface_datasets(query: str, limit: int = 4) -> list[dict[str, Any]]:
+    """Query Hugging Face Hub API for public datasets matching the research topic."""
+    url = "https://huggingface.co/api/datasets"
+    params = {"search": query, "limit": limit, "sort": "downloads", "direction": -1}
+    resp = requests.get(url, params=params, headers=HEADERS, timeout=REQUEST_TIMEOUT)
+    resp.raise_for_status()
+    datasets = []
+    for item in resp.json()[:limit]:
+        ds_id = item.get("id") or ""
+        if not ds_id:
+            continue
+        tags = [t for t in (item.get("tags") or []) if not t.startswith("region:")][:4]
+        datasets.append({
+            "source": "Hugging Face",
+            "title": ds_id,
+            "description": clean_text(item.get("description") or "")[:200] or "Public Hugging Face dataset repository.",
+            "downloads": item.get("downloads"),
+            "likes": item.get("likes"),
+            "tags": tags,
+            "doi": None,
+            "url": f"https://huggingface.co/datasets/{ds_id}",
+        })
+    return datasets
+
+
+def search_zenodo_datasets(query: str, limit: int = 4) -> list[dict[str, Any]]:
+    """Query Zenodo REST API for open scholarly datasets with DOIs."""
+    url = "https://zenodo.org/api/records"
+    params = {"q": query, "type": "dataset", "size": limit, "sort": "bestmatch"}
+    resp = requests.get(url, params=params, headers=HEADERS, timeout=REQUEST_TIMEOUT)
+    resp.raise_for_status()
+    hits = resp.json().get("hits", {}).get("hits", [])
+    datasets = []
+    for hit in hits[:limit]:
+        meta = hit.get("metadata") or {}
+        creators = [c.get("name") for c in (meta.get("creators") or [])[:3] if c.get("name")]
+        datasets.append({
+            "source": "Zenodo",
+            "title": clean_text(meta.get("title") or "Untitled Zenodo dataset"),
+            "description": clean_text(meta.get("description") or "")[:200] or "Open scholarly dataset on Zenodo.",
+            "downloads": (hit.get("stats") or {}).get("downloads"),
+            "likes": None,
+            "tags": [meta.get("publication_date", "")[:4]] + creators,
+            "doi": hit.get("doi"),
+            "url": (hit.get("links") or {}).get("self_html") or hit.get("doi_url") or "",
+        })
+    return datasets
+
+
+def search_kaggle_datasets(query: str, limit: int = 4) -> tuple[list[dict[str, Any]], bool]:
+    """Query Kaggle datasets API if KAGGLE_USERNAME and KAGGLE_KEY are configured."""
+    user = _get_config_value("KAGGLE_USERNAME")
+    key = _get_config_value("KAGGLE_KEY")
+    if not user or not key:
+        return [], False
+    url = "https://www.kaggle.com/api/v1/datasets/list"
+    resp = requests.get(
+        url,
+        params={"search": query, "sortBy": "votes", "page": 1},
+        auth=(user, key),
+        headers=HEADERS,
+        timeout=REQUEST_TIMEOUT,
+    )
+    resp.raise_for_status()
+    datasets = []
+    for item in resp.json()[:limit]:
+        ref = item.get("ref") or ""
+        datasets.append({
+            "source": "Kaggle",
+            "title": clean_text(item.get("title") or ref),
+            "description": clean_text(item.get("subtitle") or "")[:200] or "Kaggle community dataset.",
+            "downloads": item.get("downloadCount"),
+            "likes": item.get("voteCount"),
+            "tags": [item.get("licenseName") or "Kaggle"],
+            "doi": None,
+            "url": f"https://www.kaggle.com/datasets/{ref}" if ref else "https://www.kaggle.com/datasets",
+        })
+    return datasets, True
+
+
+def search_github_repos(query: str, limit: int = 4) -> list[dict[str, Any]]:
+    """Query GitHub public search API for reference code implementations."""
+    url = "https://api.github.com/search/repositories"
+    params = {"q": query, "sort": "stars", "order": "desc", "per_page": limit}
+    resp = requests.get(url, params=params, headers=HEADERS, timeout=REQUEST_TIMEOUT)
+    resp.raise_for_status()
+    repos = []
+    for item in resp.json().get("items", [])[:limit]:
+        repos.append({
+            "name": item.get("full_name") or item.get("name") or "",
+            "description": clean_text(item.get("description") or "")[:200] or "No repository description provided.",
+            "stars": item.get("stargazers_count", 0),
+            "language": item.get("language") or "Multi",
+            "updated": (item.get("updated_at") or "")[:10],
+            "url": item.get("html_url") or "",
+        })
+    return repos
+
+
+def retrieve_datasets_and_code(topic: str, limit: int = 4) -> dict[str, Any]:
+    """Fetch related public datasets (HF, Zenodo, optional Kaggle) and GitHub repos."""
+    datasets: list[dict[str, Any]] = []
+    repos: list[dict[str, Any]] = []
+    notes: list[str] = []
+
+    for name, fn in [("Hugging Face", search_huggingface_datasets), ("Zenodo", search_zenodo_datasets)]:
+        try:
+            datasets.extend(fn(topic, limit))
+        except Exception as exc:
+            notes.append(f"{name} datasets unavailable ({type(exc).__name__})")
+
+    kaggle_configured = False
+    try:
+        kg_items, kaggle_configured = search_kaggle_datasets(topic, limit)
+        datasets.extend(kg_items)
+    except Exception as exc:
+        notes.append(f"Kaggle datasets unavailable ({type(exc).__name__})")
+
+    try:
+        repos.extend(search_github_repos(topic, limit))
+    except Exception as exc:
+        notes.append(f"GitHub repositories unavailable ({type(exc).__name__})")
+
+    return {
+        "datasets": datasets,
+        "repositories": repos,
+        "kaggle_configured": kaggle_configured,
+        "kaggle_search_url": f"https://www.kaggle.com/datasets?search={quote(topic)}",
+        "notes": notes,
+    }
+
+
 def get_llm_status() -> dict[str, Any]:
-    """Return non-secret server LLM configuration status."""
+    """Return non-secret server LLM and optional Kaggle configuration status."""
     configured = bool(_get_config_value("GROQ_API_KEY"))
+    kaggle_configured = bool(_get_config_value("KAGGLE_USERNAME") and _get_config_value("KAGGLE_KEY"))
     return {
         "llm_configured": configured,
+        "kaggle_configured": kaggle_configured,
         "model_id": _get_config_value("GROQ_MODEL_ID", DEFAULT_MODEL_ID) or DEFAULT_MODEL_ID,
     }
 
@@ -248,7 +464,6 @@ def _safe_json_object(raw_text: str) -> dict[str, Any]:
     try:
         return json.loads(snippet)
     except json.JSONDecodeError:
-        # Remove trailing commas before closing braces/brackets and control chars
         repaired = re.sub(r",(\s*[}\]])", r"\1", snippet)
         repaired = re.sub(r"[\x00-\x1f]+", " ", repaired)
         return json.loads(repaired)
@@ -385,7 +600,7 @@ def _build_retrieval_only_brief(topic: str, evidence: list[dict[str, Any]], note
         f"> {note}",
         "",
         "## Scope and Search Note",
-        "Retrieved from selected public scholarly metadata APIs (arXiv and/or Crossref). "
+        "Retrieved from selected public scholarly metadata APIs (arXiv, Crossref, and/or OpenAlex). "
         "This exploratory output is not a systematic literature review.",
         "",
         "## Retrieved References",
@@ -394,9 +609,11 @@ def _build_retrieval_only_brief(topic: str, evidence: list[dict[str, Any]], note
         lines.append("No records were retrieved for this query.")
     for item in evidence:
         authors = ", ".join(item["authors"]) if item["authors"] else "Unknown authors"
+        venue = f" [{item['venue']}]" if item.get("venue") else ""
+        cites = f" · Cited by {item['cited_by_count']}" if item.get("cited_by_count") is not None else ""
         doi_text = f"DOI: {item['doi']}" if item.get("doi") else "No DOI supplied"
         lines.append(
-            f"[{item['id']}] {item['title']} ({item['year']}) — {authors}. "
+            f"[{item['id']}] {item['title']} ({item['year']}){venue}{cites} — {authors}. "
             f"{doi_text}. {item['url']}"
         )
     return "\n".join(lines)
@@ -407,6 +624,7 @@ def execute_research_run(
     sources: list[str] | None = None,
     per_source: int = 4,
     enable_ai: bool = True,
+    enable_resources: bool = True,
     emit: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Execute the full bounded research pipeline and emit structured progress events."""
@@ -415,9 +633,9 @@ def execute_research_run(
         if emit:
             emit(event)
 
-    selected_sources = [s for s in (sources or ["arxiv", "crossref"]) if s in ALLOWED_TOOLS]
+    selected_sources = [s for s in (sources or ["arxiv", "crossref", "openalex"]) if s in ALLOWED_TOOLS]
     if not selected_sources:
-        selected_sources = ["arxiv", "crossref"]
+        selected_sources = ["arxiv", "crossref", "openalex"]
     per_source = max(1, min(int(per_source), 8))
 
     run_id = str(uuid.uuid4())[:8]
@@ -452,8 +670,8 @@ def execute_research_run(
         "detail": f"Query: “{plan['primary_query']}” ({', '.join(plan['tools'])})",
     })
 
-    # Step 2: Retrieve
-    send({"type": "step", "step": "retrieve", "state": "active", "detail": "Querying selected public APIs…"})
+    # Step 2: Retrieve papers + optional datasets & code
+    send({"type": "step", "step": "retrieve", "state": "active", "detail": "Querying selected scholarly APIs…"})
     collected: list[dict[str, Any]] = []
     last_arxiv_call = 0.0
     source_errors: list[str] = []
@@ -493,14 +711,39 @@ def execute_research_run(
                 })
 
     run_tools(plan["primary_query"], plan["tools"], 1)
+
+    resources_data: dict[str, Any] = {
+        "datasets": [],
+        "repositories": [],
+        "kaggle_configured": False,
+        "kaggle_search_url": f"https://www.kaggle.com/datasets?search={quote(topic)}",
+        "notes": [],
+    }
+    if enable_resources:
+        t_res = time.time()
+        resources_data = retrieve_datasets_and_code(plan["primary_query"], limit=4)
+        trace.append({
+            "seq": len(trace) + 1,
+            "stage": "Resource Finder",
+            "action": "search_datasets_and_code",
+            "input_summary": f"query='{plan['primary_query']}'",
+            "result_summary": f"{len(resources_data['datasets'])} datasets, {len(resources_data['repositories'])} repos",
+            "duration_ms": int((time.time() - t_res) * 1000),
+        })
+
     unique_papers = deduplicate_papers(collected)
     abstract_count = sum(1 for p in unique_papers if p.get("abstract"))
     retrieve_state = "warning" if source_errors and unique_papers else ("failed" if source_errors and not unique_papers else "completed")
+    res_note = (
+        f" + {len(resources_data['datasets'])} datasets, {len(resources_data['repositories'])} repos"
+        if enable_resources
+        else ""
+    )
     send({
         "type": "step",
         "step": "retrieve",
         "state": retrieve_state,
-        "detail": f"{len(unique_papers)} unique records ({abstract_count} with abstracts)",
+        "detail": f"{len(unique_papers)} unique papers ({abstract_count} abstracts){res_note}",
     })
 
     # Step 3: Evaluate
@@ -545,9 +788,9 @@ def execute_research_run(
             "detail": "Skipped (initial coverage sufficient; max 2 rounds)",
         })
 
-    # Build stable evidence IDs (keep max 12 in table, up to 6 with capped abstracts for LLM budget)
+    # Build stable evidence IDs (keep max 15 in table, up to 6 with capped abstracts for LLM budget)
     papers_with_ids: list[dict[str, Any]] = []
-    for idx, p in enumerate(unique_papers[:12], start=1):
+    for idx, p in enumerate(unique_papers[:15], start=1):
         abs_text = p.get("abstract") or ""
         papers_with_ids.append({
             "id": idx,
@@ -556,6 +799,8 @@ def execute_research_run(
             "title": p["title"],
             "authors": p["authors"],
             "year": p["year"],
+            "venue": p.get("venue") or p["source"],
+            "cited_by_count": p.get("cited_by_count"),
             "abstract": abs_text if abs_text else "No abstract supplied by source.",
             "abstract_available": bool(abs_text),
             "doi": p.get("doi"),
@@ -567,10 +812,12 @@ def execute_research_run(
         {
             "id": p["id"],
             "source": p["source"],
+            "venue": p["venue"],
+            "citations": p["cited_by_count"],
             "title": p["title"],
             "authors": p["authors"][:3],
             "year": p["year"],
-            "abstract": (p["abstract"] if p["abstract_available"] else "No abstract supplied by source.")[:600],
+            "abstract": (p["abstract"] if p["abstract_available"] else "No abstract supplied by source.")[:550],
             "doi": p["doi"],
             "url": p["url"],
         }
@@ -582,11 +829,12 @@ def execute_research_run(
         "themes": [],
         "methods": [],
         "findings": [],
+        "paper_matrix": [],
         "explicit_limitations": [],
         "research_questions": [],
         "does_not_establish": [
             "Abstract-only metadata cannot establish full methodological rigor or causal claims.",
-            "Search results from up to two public APIs are exploratory and not a systematic review.",
+            "Search results from public APIs are exploratory and not a systematic review.",
         ],
     }
     analysis_notes = ""
@@ -595,7 +843,7 @@ def execute_research_run(
         reason = "AI synthesis disabled or no server key" if not ai_active else "No records available to analyse"
         send({"type": "step", "step": "analyse", "state": "skipped", "detail": reason})
     else:
-        send({"type": "step", "step": "analyse", "state": "active", "detail": "Analysing themes and methods across abstracts…"})
+        send({"type": "step", "step": "analyse", "state": "active", "detail": "Analysing themes, methods & comparison matrix…"})
         t_an = time.time()
         analyst_system = (
             "You are a careful academic research analyst. Use only the supplied evidence records. "
@@ -607,6 +855,7 @@ def execute_research_run(
             "themes (list of {label, summary, evidence_ids}), "
             "methods (list of {text, evidence_ids}), "
             "findings (list of {text, evidence_ids}), "
+            "paper_matrix (list of {evidence_id, method, dataset_or_domain, key_metric}), "
             "explicit_limitations (list of {text, evidence_ids}), "
             "research_questions (list of strings framed as hypotheses for investigation), "
             "does_not_establish (list of strings)."
@@ -631,7 +880,6 @@ def execute_research_run(
                     f"from {len(llm_evidence)} records"
                 )
             except Exception as parse_exc:
-                # Keep raw analysis_notes so the Writer still produces the full AI brief.
                 analysis_structured["themes"] = [{
                     "label": "Narrative analysis (unstructured fallback)",
                     "summary": raw_an[:900],
@@ -684,6 +932,8 @@ def execute_research_run(
             {
                 "id": p["id"],
                 "source": p["source"],
+                "venue": p["venue"],
+                "citations": p["cited_by_count"],
                 "title": p["title"],
                 "authors": p["authors"],
                 "year": p["year"],
@@ -803,9 +1053,12 @@ def execute_research_run(
             "abstracts_available": sum(1 for p in papers_with_ids if p["abstract_available"]),
             "sources_queried": len(selected_sources),
             "dois_checked": checked_count,
+            "datasets_found": len(resources_data["datasets"]),
+            "repos_found": len(resources_data["repositories"]),
         },
         "plan": plan,
         "papers": papers_with_ids,
+        "resources": resources_data,
         "analysis": analysis_structured,
         "research_brief": research_brief,
         "doi_checks": doi_checks,

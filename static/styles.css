@@ -1171,6 +1171,7 @@ textarea[aria-invalid="true"] {
 
 .timeline-dot-arxiv { background: var(--accent); }
 .timeline-dot-crossref { background: var(--success); }
+.timeline-dot-openalex { background: var(--info); }
 .timeline-dot-trend {
   inline-size: 12px;
   block-size: 2.5px;
@@ -1219,6 +1220,7 @@ textarea[aria-invalid="true"] {
 
 .timeline-bar-arxiv { fill: var(--accent); }
 .timeline-bar-crossref { fill: var(--success); }
+.timeline-bar-openalex { fill: var(--info); }
 
 .timeline-trend-area {
   fill: color-mix(in srgb, var(--warning) 12%, transparent);
@@ -1678,11 +1680,76 @@ dialog.inspector-dialog::backdrop {
   gap: 8px;
 }
 
+/* Datasets & Code tab */
+.resources-header-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.resources-header-bar .field-hint {
+  margin: 0;
+}
+
+.resources-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+.resource-cards {
+  display: grid;
+  gap: 10px;
+}
+
+.resource-card {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  display: grid;
+  gap: 6px;
+}
+
+.resource-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.resource-card-title {
+  font-weight: 650;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.resource-card-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+}
+
+.resource-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
 @media (max-width: 960px) {
   .workspace-grid,
   .overview-grid,
   .methodology-grid,
-  .source-notes-grid {
+  .source-notes-grid,
+  .resources-grid {
     grid-template-columns: 1fr;
   }
   .metrics-grid {

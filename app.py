@@ -102,6 +102,8 @@ def _format_bibtex(run: dict[str, Any]) -> bytes:
             f"  author = {{{_bib_escape(' and '.join(authors))}}}",
             f"  year = {{{_bib_escape(str(p.get('year', '')))}}}",
         ]
+        if p.get("venue") and not p.get("is_preprint"):
+            fields.append(f"  journal = {{{_bib_escape(p['venue'])}}}")
         if p.get("doi"):
             fields.append(f"  doi = {{{_bib_escape(p['doi'])}}}")
         if p.get("url"):
@@ -119,6 +121,8 @@ def _format_csv(run: dict[str, Any]) -> bytes:
         "Evidence ID",
         "Title",
         "Year",
+        "Venue",
+        "Citations",
         "Authors",
         "Source",
         "Preprint",
@@ -132,6 +136,8 @@ def _format_csv(run: dict[str, Any]) -> bytes:
             p.get("id", ""),
             p.get("title", ""),
             p.get("year", ""),
+            p.get("venue", ""),
+            p.get("cited_by_count") if p.get("cited_by_count") is not None else "",
             "; ".join(p.get("authors", [])),
             p.get("source", ""),
             "Yes" if p.get("is_preprint") else "No",
@@ -252,15 +258,17 @@ class ResearchPilotHandler(SimpleHTTPRequestHandler):
             self._send_json({"error": "Enter a research topic to continue."}, HTTPStatus.BAD_REQUEST)
             return
 
-        sources = payload.get("sources") or ["arxiv", "crossref"]
+        sources = payload.get("sources") or ["arxiv", "crossref", "openalex"]
         per_source = int(payload.get("per_source", 4))
         enable_ai = bool(payload.get("enable_ai", True))
+        enable_resources = bool(payload.get("enable_resources", True))
 
         run = execute_research_run(
             topic=topic,
             sources=sources,
             per_source=per_source,
             enable_ai=enable_ai,
+            enable_resources=enable_resources,
         )
         _save_run(run)
         self._send_json({"run": run}, HTTPStatus.CREATED)
@@ -272,13 +280,14 @@ class ResearchPilotHandler(SimpleHTTPRequestHandler):
             self._send_json({"error": "Enter a research topic to continue."}, HTTPStatus.BAD_REQUEST)
             return
 
-        raw_sources = qs.get("sources", ["arxiv,crossref"])[0]
+        raw_sources = qs.get("sources", ["arxiv,crossref,openalex"])[0]
         sources = [s.strip() for s in raw_sources.split(",") if s.strip()]
         try:
             per_source = int(qs.get("per_source", ["4"])[0])
         except ValueError:
             per_source = 4
         enable_ai = qs.get("enable_ai", ["true"])[0].lower() != "false"
+        enable_resources = qs.get("enable_resources", ["true"])[0].lower() != "false"
 
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -296,6 +305,7 @@ class ResearchPilotHandler(SimpleHTTPRequestHandler):
                     sources=sources,
                     per_source=per_source,
                     enable_ai=enable_ai,
+                    enable_resources=enable_resources,
                     emit=event_queue.put,
                 )
                 _save_run(run)
