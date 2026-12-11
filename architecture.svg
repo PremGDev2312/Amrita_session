@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" role="img" aria-labelledby="archTitle archDesc">
+  <title id="archTitle">ResearchPilot System Architecture</title>
+  <desc id="archDesc">Four-stage agentic literature review pipeline: Input &amp; Guardrails, Bounded Tool-Calling Retriever, Analyst and Self-Correcting Writer with Grounding Critic, and Crossref DOI Verification and Exports.</desc>
+  <defs>
+    <style>
+      .bg { fill: #f8fafc; stroke: #cbd5e1; stroke-width: 1.5; }
+      .stage-box { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1.5; rx: 12; }
+      .stage-bar-1 { fill: #4657c8; }
+      .stage-bar-2 { fill: #175cd3; }
+      .stage-bar-3 { fill: #7c3aed; }
+      .stage-bar-4 { fill: #18794e; }
+      .sub-card { fill: #f1f5f9; stroke: #cbd5e1; stroke-width: 1.2; rx: 8; }
+      .sub-card-accent { fill: #eef2ff; stroke: #a5b4fc; stroke-width: 1.2; rx: 8; }
+      .sub-card-warn { fill: #fffbeb; stroke: #fcd34d; stroke-width: 1.2; rx: 8; }
+      .sub-card-ok { fill: #ecfdf5; stroke: #86efac; stroke-width: 1.2; rx: 8; }
+      .title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .stage-hdr { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; font-size: 12.5px; font-weight: 700; letter-spacing: 0.4px; fill: #1e293b; }
+      .card-hdr { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; font-size: 12px; font-weight: 700; fill: #0f172a; }
+      .card-txt { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; font-size: 11px; fill: #475569; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; fill: #334155; }
+      .pill { fill: #e2e8f0; rx: 10; }
+      .pill-txt { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; font-size: 10px; font-weight: 600; fill: #334155; }
+      .arrow { stroke: #64748b; stroke-width: 1.8; fill: none; }
+      .arrow-accent { stroke: #4657c8; stroke-width: 1.8; fill: none; }
+      .arrow-warn { stroke: #d97706; stroke-width: 1.6; stroke-dasharray: 4 3; fill: none; }
+    </style>
+    <marker id="ah" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#64748b"/>
+    </marker>
+    <marker id="ah-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#4657c8"/>
+    </marker>
+    <marker id="ah-warn" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#d97706"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Canvas -->
+  <rect x="2" y="2" width="956" height="556" rx="16" class="bg"/>
+  <text x="24" y="30" class="title">ResearchPilot — Bounded Agentic Literature Review Architecture</text>
+  <rect x="765" y="13" width="170" height="22" class="pill"/>
+  <text x="850" y="28" text-anchor="middle" class="pill-txt">Workflow + Bounded Agents</text>
+
+  <!-- STAGE 1: Input & Guardrails -->
+  <rect x="24" y="48" width="912" height="72" class="stage-box"/>
+  <rect x="24" y="48" width="6" height="72" rx="3" class="stage-bar-1"/>
+  <text x="42" y="69" class="stage-hdr">1. INPUT, CREDENTIALS &amp; GUARDRAILS (Steps 1–5)</text>
+  <rect x="42" y="78" width="275" height="32" class="sub-card"/>
+  <text x="54" y="98" class="mono">TOPIC · MAX_PER_SOURCE · USE_LLM</text>
+  <rect x="332" y="78" width="330" height="32" class="sub-card"/>
+  <text x="344" y="98" class="card-txt">.env → Shell Env → Colab Secrets → getpass()</text>
+  <rect x="676" y="78" width="244" height="32" class="sub-card-accent"/>
+  <text x="688" y="98" class="card-hdr">Groq Client (openai/gpt-oss-20b)</text>
+
+  <path d="M 480 120 L 480 140" class="arrow" marker-end="url(#ah)"/>
+
+  <!-- STAGE 2: Agent 1 Bounded Retriever & Datasets -->
+  <rect x="24" y="142" width="912" height="132" class="stage-box"/>
+  <rect x="24" y="142" width="6" height="132" rx="3" class="stage-bar-2"/>
+  <text x="42" y="163" class="stage-hdr">2. AGENT 1: BOUNDED TOOL-CALLING RETRIEVER &amp; RESOURCES (Steps 6–8)</text>
+
+  <!-- LLM Planner -->
+  <rect x="42" y="174" width="225" height="86" class="sub-card-accent"/>
+  <text x="54" y="193" class="card-hdr">LLM Tool-Calling Planner</text>
+  <text x="54" y="210" class="card-txt">• ReAct loop (MAX_AGENT_STEPS=4)</text>
+  <text x="54" y="226" class="card-txt">• Chooses queries &amp; APIs</text>
+  <text x="54" y="242" class="card-txt">• Direct fallback if API-only mode</text>
+
+  <path d="M 267 206 L 303 206" class="arrow-accent" marker-end="url(#ah-accent)"/>
+  <path d="M 303 226 L 267 226" class="arrow-accent" marker-end="url(#ah-accent)"/>
+
+  <!-- Strict Tool Allowlist -->
+  <rect x="305" y="174" width="265" height="86" class="sub-card"/>
+  <text x="317" y="193" class="card-hdr">Strict Read-Only Tool Allowlist</text>
+  <text x="317" y="210" class="mono">search_arxiv    → preprints + PDFs</text>
+  <text x="317" y="226" class="mono">search_crossref → DOIs + venues</text>
+  <text x="317" y="242" class="mono">search_openalex → citations + OA PDF</text>
+
+  <path d="M 570 217 L 604 217" class="arrow" marker-end="url(#ah)"/>
+
+  <!-- Deduplication + Datasets -->
+  <rect x="606" y="174" width="314" height="40" class="sub-card-ok"/>
+  <text x="618" y="191" class="card-hdr">Deduplicate (DOI → Title) + Step 7 Trace</text>
+  <text x="618" y="206" class="card-txt">Auditable agent_trace &amp; abstract coverage</text>
+
+  <rect x="606" y="220" width="314" height="40" class="sub-card"/>
+  <text x="618" y="237" class="card-hdr">Step 8: Datasets &amp; Code Repositories</text>
+  <text x="618" y="252" class="card-txt">Hugging Face · Zenodo · Kaggle · GitHub</text>
+
+  <path d="M 480 274 L 480 294" class="arrow" marker-end="url(#ah)"/>
+
+  <!-- STAGE 3: Evidence Pack, Analyst & Writer + Critic -->
+  <rect x="24" y="296" width="912" height="148" class="stage-box"/>
+  <rect x="24" y="296" width="6" height="148" rx="3" class="stage-bar-3"/>
+  <text x="42" y="317" class="stage-hdr">3. EVIDENCE PACK, ANALYST &amp; SELF-CORRECTING WRITER (Steps 9–11)</text>
+
+  <rect x="42" y="328" width="220" height="58" class="sub-card"/>
+  <text x="54" y="347" class="card-hdr">Step 9: Evidence Pack</text>
+  <text x="54" y="363" class="card-txt">Top 6 records · stable [1..N] IDs</text>
+  <text x="54" y="378" class="card-txt">550-char abstract cap (TPM safe)</text>
+
+  <path d="M 262 357 L 292 357" class="arrow" marker-end="url(#ah)"/>
+
+  <rect x="294" y="328" width="260" height="58" class="sub-card-accent"/>
+  <text x="306" y="347" class="card-hdr">Step 10: Agent 2 — Analyst</text>
+  <text x="306" y="363" class="card-txt">Themes, gaps &amp; research questions</text>
+  <text x="306" y="378" class="card-txt">Prompt-injection &amp; uncertainty rules</text>
+
+  <path d="M 554 357 L 584 357" class="arrow" marker-end="url(#ah)"/>
+
+  <rect x="586" y="328" width="334" height="58" class="sub-card-accent"/>
+  <text x="598" y="347" class="card-hdr">Step 11: Agent 3 — Writer (Markdown)</text>
+  <text x="598" y="363" class="card-txt">Drafts cited brief using compact metadata</text>
+  <text x="598" y="378" class="card-txt">Rendered via IPython.display.Markdown</text>
+
+  <!-- Critic Self-Correction Loop -->
+  <rect x="404" y="398" width="516" height="36" class="sub-card-warn"/>
+  <text x="416" y="420" class="card-hdr">Deterministic Grounding Critic (Regex + Set Check):</text>
+  <text x="720" y="420" class="card-txt">Audits [ID] ∈ 1..N &amp; References</text>
+
+  <path d="M 810 386 L 810 398" class="arrow" marker-end="url(#ah)"/>
+  <path d="M 650 398 L 650 386" class="arrow-warn" marker-end="url(#ah-warn)"/>
+  <text x="545" y="395" class="card-txt" style="font-size:9.5px;fill:#b45309">1 revision if flagged</text>
+
+  <path d="M 480 444 L 480 464" class="arrow" marker-end="url(#ah)"/>
+
+  <!-- STAGE 4: Deterministic Verification & Outputs -->
+  <rect x="24" y="466" width="912" height="74" class="stage-box"/>
+  <rect x="24" y="466" width="6" height="74" rx="3" class="stage-bar-4"/>
+  <text x="42" y="487" class="stage-hdr">4. DETERMINISTIC VERIFICATION, CHARTS &amp; EXPORTS (Steps 12–15)</text>
+
+  <rect x="42" y="496" width="290" height="34" class="sub-card-ok"/>
+  <text x="54" y="517" class="card-txt">Step 12: Crossref DOI Verifier (Sim ≥ 0.85)</text>
+
+  <rect x="346" y="496" width="280" height="34" class="sub-card"/>
+  <text x="358" y="517" class="card-txt">Steps 13–14: Matrix, Signals &amp; Year Chart</text>
+
+  <rect x="640" y="496" width="280" height="34" class="sub-card"/>
+  <text x="652" y="517" class="mono">Step 15: .md | .csv | .bib Exports</text>
+</svg>
