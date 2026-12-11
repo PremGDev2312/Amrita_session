@@ -933,7 +933,7 @@ def execute_research_run(
                 "id": p["id"],
                 "source": p["source"],
                 "venue": p["venue"],
-                "citations": p["cited_by_count"],
+                "citations": p.get("citations"),
                 "title": p["title"],
                 "authors": p["authors"],
                 "year": p["year"],
