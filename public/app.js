@@ -1460,6 +1460,7 @@ els.form.addEventListener("submit", (e) => {
       updateSettingsSummary();
 
       const run = payload.run;
+      saveLocalRun(run);
       els.progressStatusBadge.className = "badge badge-success";
       els.progressStatusBadge.textContent = run.status;
       els.progressSummaryLine.textContent =
@@ -1494,20 +1495,127 @@ els.form.addEventListener("submit", (e) => {
   };
 });
 
-/* Exports */
+/* Exports & Browser-Side Run Persistence (survives stateless serverless restarts) */
+const LOCAL_RUNS_KEY = "researchpilot_runs_v1";
+
+function readLocalRuns() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LOCAL_RUNS_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed.filter((r) => r && r.run_id) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalRuns(runs) {
+  for (let limit = Math.min(runs.length, 20); limit >= 1; limit--) {
+    try {
+      localStorage.setItem(LOCAL_RUNS_KEY, JSON.stringify(runs.slice(0, limit)));
+      return;
+    } catch {
+      // Retry with fewer cached runs if storage quota is tight
+    }
+  }
+}
+
+function saveLocalRun(run) {
+  if (!run?.run_id) return;
+  const filtered = readLocalRuns().filter((r) => r.run_id !== run.run_id);
+  filtered.unshift(run);
+  writeLocalRuns(filtered);
+}
+
+function getLocalRun(runId) {
+  return readLocalRuns().find((r) => r.run_id === runId) || null;
+}
+
+function deleteLocalRun(runId) {
+  const next = readLocalRuns().filter((r) => r.run_id !== runId);
+  try {
+    localStorage.setItem(LOCAL_RUNS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage failures on delete
+  }
+}
+
+function downloadTextBlob(filename, text, mimeType) {
+  const blob = new Blob([text], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function csvCell(value) {
+  const str = String(value ?? "");
+  return /[",\r\n]/.test(str) ? `"${str.replaceAll('"', '""')}"` : str;
+}
+
+function buildRunCsv(run) {
+  const header = [
+    "Evidence ID",
+    "Title",
+    "Year",
+    "Venue",
+    "Citations",
+    "Authors",
+    "Source",
+    "Preprint",
+    "DOI",
+    "Abstract available",
+    "URL",
+    "Open PDF",
+  ];
+  const rows = (run.papers || []).map((p) => [
+    p.id ?? "",
+    p.title ?? "",
+    p.year ?? "",
+    p.venue ?? "",
+    p.cited_by_count !== null && p.cited_by_count !== undefined ? p.cited_by_count : "",
+    (p.authors || []).join("; "),
+    p.source ?? "",
+    p.is_preprint ? "Yes" : "No",
+    p.doi || "",
+    p.abstract_available ? "Yes" : "No",
+    p.url || "",
+    p.open_pdf || "",
+  ]);
+  return [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
+
 els.exportMdBtn.addEventListener("click", () => {
   if (!state.activeRun) return;
-  window.location.href = `/api/runs/${encodeURIComponent(state.activeRun.run_id)}/export/markdown`;
+  const runId = state.activeRun.run_id || "brief";
+  downloadTextBlob(
+    `research_brief_${runId}.md`,
+    state.activeRun.research_brief || "",
+    "text/markdown; charset=utf-8"
+  );
 });
 
 els.exportCsvBtn.addEventListener("click", () => {
   if (!state.activeRun) return;
-  window.location.href = `/api/runs/${encodeURIComponent(state.activeRun.run_id)}/export/csv`;
+  const runId = state.activeRun.run_id || "sources";
+  downloadTextBlob(
+    `research_sources_${runId}.csv`,
+    buildRunCsv(state.activeRun),
+    "text/csv; charset=utf-8"
+  );
 });
 
 els.exportBibBtn.addEventListener("click", () => {
   if (!state.activeRun) return;
-  window.location.href = `/api/runs/${encodeURIComponent(state.activeRun.run_id)}/export/bibtex`;
+  const runId = state.activeRun.run_id || "sources";
+  const bibtex = (state.activeRun.papers || []).map(formatPaperBibtex).join("\n\n") + "\n";
+  downloadTextBlob(
+    `research_sources_${runId}.bib`,
+    bibtex,
+    "application/x-bibtex; charset=utf-8"
+  );
 });
 
 els.copySummaryBtn.addEventListener("click", () => {
@@ -1524,9 +1632,30 @@ els.briefWidthToggle?.addEventListener("click", () => {
 /* History & Server Health */
 async function loadRunHistory() {
   try {
-    const res = await fetch("/api/runs");
-    const data = await res.json();
-    const runs = data.runs || [];
+    let serverRuns = [];
+    try {
+      const res = await fetch("/api/runs");
+      if (res.ok) {
+        const data = await res.json();
+        serverRuns = data.runs || [];
+      }
+    } catch {
+      // Fall back cleanly to browser-saved runs if server list is unreachable
+    }
+
+    const byId = new Map();
+    for (const r of readLocalRuns()) {
+      byId.set(r.run_id, r);
+    }
+    for (const r of serverRuns) {
+      if (r?.run_id && !byId.has(r.run_id)) {
+        byId.set(r.run_id, r);
+      }
+    }
+    const runs = Array.from(byId.values()).sort((a, b) =>
+      String(b.created_at || "").localeCompare(String(a.created_at || ""))
+    );
+
     els.runsCountBadge.textContent = String(runs.length);
     els.runsCountBadge.hidden = runs.length === 0;
 
@@ -1552,14 +1681,25 @@ async function loadRunHistory() {
 
     els.runsHistoryContainer.querySelectorAll("[data-open-run]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const resp = await fetch(`/api/runs/${encodeURIComponent(btn.dataset.openRun)}`);
-        const payload = await resp.json();
-        if (payload.run) {
+        const runId = btn.dataset.openRun;
+        let runObj = getLocalRun(runId);
+        if (!runObj) {
+          try {
+            const resp = await fetch(`/api/runs/${encodeURIComponent(runId)}`);
+            const payload = await resp.json();
+            runObj = payload.run || null;
+          } catch {
+            runObj = null;
+          }
+        }
+        if (runObj) {
           els.progressCard.hidden = true;
-          renderRun(payload.run);
+          renderRun(runObj);
           selectTab("overview");
           switchView("workspace");
           els.resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
+        } else {
+          showToast("Run data is no longer available in this browser or server session.");
         }
       });
     });
@@ -1567,8 +1707,16 @@ async function loadRunHistory() {
     els.runsHistoryContainer.querySelectorAll("[data-delete-run]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const runId = btn.dataset.deleteRun;
-        const resp = await fetch(`/api/runs/${encodeURIComponent(runId)}`, { method: "DELETE" });
-        if (resp.ok) {
+        const hadLocal = Boolean(getLocalRun(runId));
+        deleteLocalRun(runId);
+        let serverDeleted = false;
+        try {
+          const resp = await fetch(`/api/runs/${encodeURIComponent(runId)}`, { method: "DELETE" });
+          serverDeleted = resp.ok;
+        } catch {
+          serverDeleted = false;
+        }
+        if (hadLocal || serverDeleted) {
           if (state.activeRun?.run_id === runId) {
             state.activeRun = null;
             els.resultsSection.hidden = true;

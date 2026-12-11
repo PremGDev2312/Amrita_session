@@ -19,9 +19,15 @@ from urllib.parse import parse_qs, urlparse
 from research_engine import execute_research_run, get_llm_status
 
 BASE_DIR = Path(__file__).resolve().parent
-STATIC_DIR = BASE_DIR / "static"
-RUNS_DIR = BASE_DIR / "runs"
-RUNS_DIR.mkdir(exist_ok=True)
+PUBLIC_DIR = BASE_DIR / "public"
+STATIC_DIR = PUBLIC_DIR if PUBLIC_DIR.is_dir() else (BASE_DIR / "static")
+IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
+RUNS_DIR = Path("/tmp/researchpilot_runs") if IS_VERCEL else (BASE_DIR / "runs")
+try:
+    RUNS_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    RUNS_DIR = Path("/tmp/researchpilot_runs")
+    RUNS_DIR.mkdir(parents=True, exist_ok=True)
 
 _RUNS_LOCK = threading.Lock()
 _RUNS: dict[str, dict[str, Any]] = {}
@@ -149,6 +155,21 @@ def _format_csv(run: dict[str, Any]) -> bytes:
     return buf.getvalue().encode("utf-8")
 
 
+def _build_export_payload(run: dict[str, Any], fmt: str) -> tuple[bytes, str, str] | None:
+    run_id = run["run_id"]
+    if fmt == "markdown":
+        return (
+            run.get("research_brief", "").encode("utf-8"),
+            "text/markdown; charset=utf-8",
+            f"research_brief_{run_id}.md",
+        )
+    if fmt == "csv":
+        return (_format_csv(run), "text/csv; charset=utf-8", f"research_sources_{run_id}.csv")
+    if fmt == "bibtex":
+        return (_format_bibtex(run), "application/x-bibtex; charset=utf-8", f"research_sources_{run_id}.bib")
+    return None
+
+
 class ResearchPilotHandler(SimpleHTTPRequestHandler):
     """Serve static assets and JSON/SSE API endpoints."""
 
@@ -196,24 +217,10 @@ class ResearchPilotHandler(SimpleHTTPRequestHandler):
             if not run:
                 self._send_json({"error": "Run not found."}, HTTPStatus.NOT_FOUND)
                 return
-            if fmt == "markdown":
-                self._send_download(
-                    run.get("research_brief", "").encode("utf-8"),
-                    "text/markdown; charset=utf-8",
-                    f"research_brief_{run_id}.md",
-                )
-            elif fmt == "csv":
-                self._send_download(
-                    _format_csv(run),
-                    "text/csv; charset=utf-8",
-                    f"research_sources_{run_id}.csv",
-                )
-            else:
-                self._send_download(
-                    _format_bibtex(run),
-                    "application/x-bibtex; charset=utf-8",
-                    f"research_sources_{run_id}.bib",
-                )
+            exported = _build_export_payload(run, fmt)
+            if exported:
+                data, ctype, fname = exported
+                self._send_download(data, ctype, fname)
             return
 
         m_run = re.fullmatch(r"/api/runs/([a-zA-Z0-9_-]+)", path)
@@ -341,6 +348,147 @@ class ResearchPilotHandler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
+
+
+def _build_fastapi_app() -> Any:
+    """Create the ASGI FastAPI app used on Vercel while keeping local stdlib HTTP fallback."""
+    try:
+        from fastapi import FastAPI, HTTPException, Query, Request
+        from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+    except ImportError:
+        return None
+
+    _load_existing_runs()
+    api = FastAPI(title="ResearchPilot API")
+
+    @api.get("/api/health")
+    def health() -> dict[str, Any]:
+        return {"ok": True, **get_llm_status()}
+
+    @api.get("/api/runs")
+    def list_runs() -> dict[str, Any]:
+        return {"runs": _list_runs_summary()}
+
+    @api.post("/api/runs", status_code=HTTPStatus.CREATED)
+    async def create_run(request: Request) -> dict[str, Any]:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON body.") from exc
+
+        topic = str(payload.get("topic", "")).strip()
+        if not topic:
+            raise HTTPException(status_code=400, detail="Enter a research topic to continue.")
+
+        sources = payload.get("sources") or ["arxiv", "crossref", "openalex"]
+        per_source = int(payload.get("per_source", 4))
+        enable_ai = bool(payload.get("enable_ai", True))
+        enable_resources = bool(payload.get("enable_resources", True))
+
+        run = execute_research_run(
+            topic=topic,
+            sources=sources,
+            per_source=per_source,
+            enable_ai=enable_ai,
+            enable_resources=enable_resources,
+        )
+        _save_run(run)
+        return {"run": run}
+
+    @api.get("/api/runs/stream")
+    def stream_run(
+        topic: str = Query(default=""),
+        sources: str = Query(default="arxiv,crossref,openalex"),
+        per_source: int = Query(default=4),
+        enable_ai: str = Query(default="true"),
+        enable_resources: str = Query(default="true"),
+    ) -> Any:
+        clean_topic = topic.strip()
+        if not clean_topic:
+            return JSONResponse({"error": "Enter a research topic to continue."}, status_code=400)
+
+        source_list = [s.strip() for s in sources.split(",") if s.strip()] or ["arxiv", "crossref", "openalex"]
+        ai_flag = enable_ai.lower() != "false"
+        res_flag = enable_resources.lower() != "false"
+        event_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
+
+        def worker() -> None:
+            try:
+                run = execute_research_run(
+                    topic=clean_topic,
+                    sources=source_list,
+                    per_source=per_source,
+                    enable_ai=ai_flag,
+                    enable_resources=res_flag,
+                    emit=event_queue.put,
+                )
+                _save_run(run)
+            except Exception as exc:
+                event_queue.put({"type": "error", "message": f"{type(exc).__name__}: {exc}"})
+            finally:
+                event_queue.put(None)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        def event_stream():
+            while True:
+                try:
+                    evt = event_queue.get(timeout=15)
+                except queue.Empty:
+                    yield ": keepalive\n\n"
+                    continue
+                if evt is None:
+                    break
+                yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream; charset=utf-8",
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @api.get("/api/runs/{run_id}")
+    def fetch_run(run_id: str) -> dict[str, Any]:
+        run = _get_run(run_id)
+        if not run:
+            raise HTTPException(status_code=404, detail="Run not found.")
+        return {"run": run}
+
+    @api.delete("/api/runs/{run_id}")
+    def remove_run(run_id: str) -> dict[str, bool]:
+        if not _delete_run(run_id):
+            raise HTTPException(status_code=404, detail="Run not found.")
+        return {"ok": True}
+
+    @api.get("/api/runs/{run_id}/export/{fmt}")
+    def export_run(run_id: str, fmt: str) -> Response:
+        run = _get_run(run_id)
+        if not run:
+            raise HTTPException(status_code=404, detail="Run not found.")
+        exported = _build_export_payload(run, fmt)
+        if not exported:
+            raise HTTPException(status_code=404, detail="Unsupported export format.")
+        data, ctype, fname = exported
+        return Response(
+            content=data,
+            media_type=ctype,
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+
+    @api.get("/")
+    def fallback_root() -> Any:
+        idx = STATIC_DIR / "index.html"
+        if idx.is_file():
+            return FileResponse(idx)
+        return {"ok": True, "service": "ResearchPilot API"}
+
+    return api
+
+
+app = _build_fastapi_app()
 
 
 def main() -> None:

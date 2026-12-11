@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "fluid": true,
+  "functions": {
+    "app.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{runs/**,public/**,*.ipynb,research_brief.md,research_sources.csv,requirements-notebook.txt,AI_Research_Assistant_UI_UX_Design/**}"
+    }
+  }
+}

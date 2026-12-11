@@ -4,8 +4,10 @@ A source-grounded scholarly discovery and synthesis web application built from t
 
 ## What's Included
 
-- **`app.py` & `research_engine.py`** — Local Python web server with live Server-Sent Events (SSE) progress streaming, bounded arXiv + Crossref retrieval, Groq LLM synthesis + Grounding Critic, Crossref DOI & title-similarity verification, and Markdown/CSV exports.
-- **`static/`** — Responsive, accessible web UI implementing the `ResearchPilot` design system (`AI_Research_Assistant_UI_UX_Design/`).
+- **`app.py` & `research_engine.py`** — Dual-mode Python server (local stdlib `ThreadingHTTPServer` or FastAPI ASGI for Vercel) with live Server-Sent Events (SSE) progress streaming, arXiv + Crossref + OpenAlex retrieval, Hugging Face/Zenodo/GitHub/Kaggle discovery, Groq LLM synthesis + Grounding Critic, Crossref DOI & title-similarity verification, and Markdown/CSV/BibTeX exports.
+- **`public/`** — Responsive, accessible web UI implementing the `ResearchPilot` design system (`AI_Research_Assistant_UI_UX_Design/`), with browser-persisted run history (`localStorage`) for stateless serverless hosting.
+- **`vercel.json`** — Vercel Fluid Compute configuration for `app.py` and `public/` CDN static assets.
+- **`requirements.txt` & `requirements-notebook.txt`** — Slim web runtime dependencies in `requirements.txt`; add `requirements-notebook.txt` when running the Jupyter workshop notebook locally.
 - **`AI_Research_Assistant_Faculty_Workshop.ipynb`** — Hands-on faculty workshop notebook (Windows, macOS, and Google Colab compatible).
 - **`AI_Research_Assistant_UI_UX_Design/`** — Original UI/UX design specifications, tokens, wireframes, and static prototype.
 
@@ -53,6 +55,14 @@ py app.py
 ```
 
 Then open **http://127.0.0.1:8000** in your browser.
+
+---
+
+## Deploying to Vercel
+
+- Static assets in `public/` are served from the Vercel CDN, while `/api/*` routes run on `app.py` (FastAPI on Fluid Compute, configured via `vercel.json`).
+- Set `GROQ_API_KEY` (and optionally `GROQ_MODEL`, `KAGGLE_USERNAME`, `KAGGLE_KEY`) in **Vercel Project Settings → Environment Variables**.
+- Run history and Markdown/CSV/BibTeX exports persist in browser `localStorage` so saved runs remain accessible across stateless serverless instances.
 
 ---
 
